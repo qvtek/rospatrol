@@ -6,6 +6,7 @@
 - Mục cài đặt mới **Router ở xa qua API-SSL**: điền IP/DDNS nhà một lần.
 - Sửa lệnh API-SSL không thêm được rule mở cổng (cổng lấy từ `/ip service` là số, phải đổi sang chuỗi).
 - Nhãn WireGuard / API-SSL trên thẻ hiện cả cho router thêm tay (IP nằm trong dải đường hầm, hoặc có tick API-SSL).
+- Lệnh API-SSL bỏ giới hạn địa chỉ đăng nhập của user API có sẵn (lỗi "not allowed to login from this address"); firewall đã giới hạn theo DDNS nhà.
 - Chặn tạo lệnh (WireGuard lẫn API-SSL) khi `ROUTER_USER` là `admin`, vì đoạn lệnh sẽ đổi mật khẩu và hạ quyền user đó.
 
 ## 0.2.5 (27/11/2026)

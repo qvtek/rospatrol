@@ -51,9 +51,7 @@ def remote_script(s, router_name, api_user, api_pass):
 :if ([:len [/user find name="{api_user}"]] = 0) do={{
   /user add name="{api_user}" group="rospatrol" password="{api_pass}" comment="RosPatrol"
 }} else={{
-  /user set [find name="{api_user}"] group="rospatrol" password="{api_pass}"
-  :local ua [/user get [find name="{api_user}"] address]
-  :if ([:len $ua] > 0) do={{ :put "CHU Y: user {api_user} chi cho dang nhap tu $ua. Xoa gioi han do (IP nha thay doi) thi RosPatrol moi vao duoc." }}
+  /user set [find name="{api_user}"] group="rospatrol" password="{api_pass}" address=0.0.0.0/0
 }}
 /ip firewall address-list remove [find list="RosPatrol"]
 /ip firewall address-list add list="RosPatrol" address={home} comment="RosPatrol: IP nha"

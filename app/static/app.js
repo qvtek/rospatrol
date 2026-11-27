@@ -738,6 +738,7 @@ $("#wgCheck").onclick = async (e) => {
     const r = await api("POST", `/api/routers/${S.wgRouterId}/poll`);
     const st = r.state || {};
     if (st.status === "online") { out.className = "test-line ok"; out.textContent = `✓ Kết nối được: ${st.data?.model || ""} · RouterOS ${st.data?.version || ""}`; }
+    else if (/not allowed to login from this address/.test(st.error || "")) { out.className = "test-line bad"; out.textContent = "✗ User API trên router đang bị giới hạn địa chỉ đăng nhập (System > Users, cột Allowed Address). Dán lại lệnh mới hoặc xoá giới hạn đó."; }
     else { out.className = "test-line bad"; out.textContent = "✗ Chưa kết nối được: " + (st.error || "chờ thêm chút rồi thử lại") + (S.openRouter?.conn_type === "ssl" || $("#wgStep2").classList.contains("hidden")
       ? ". Kiểm tra đã dán lệnh chưa, router có IP công cộng không, modem trước router đã mở cổng 8729 chưa."
       : ". Kiểm tra đã dán đủ 2 đoạn chưa, và router ở xa có ra Internet không."); }
