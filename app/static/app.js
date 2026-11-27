@@ -201,7 +201,7 @@ function renderGroups() {
       const c = S.customers.find((x) => x.id === k);
       const down = rs.filter((r) => r.state?.status === "down").length;
       const bad = rs.filter((r) => r.enabled && problems(r).length && r.state?.status !== "down").length;
-      html += `<div class="group">
+      html += `<div class="group" data-n="${rs.length}">
         <div class="g-head">
           <h3>${c ? esc(c.name) : "Chưa gán khách"}</h3>
           <span class="muted small">${rs.length} router${c?.phone ? " · " + esc(c.contact ? c.contact + " " : "") + esc(c.phone) : ""}</span>
@@ -210,9 +210,26 @@ function renderGroups() {
         <div class="grid">${sortRouters(rs).map((r) => cardHTML(r, false)).join("")}</div></div>`;
     }
   }
+  $("#groups").classList.toggle("flow", grouped);
   $("#groups").innerHTML = html;
+  fitGroups();
   $("#empty").classList.toggle("hidden", S.routers.length > 0);
 }
+
+// Mỗi nhóm khách chiếm đúng số cột bằng số router của nó (tối đa cả hàng),
+// nhờ vậy các khách ít router nằm nối tiếp nhau trên cùng một hàng.
+function fitGroups() {
+  const box = $("#groups");
+  if (!box.classList.contains("flow")) return;
+  const tpl = getComputedStyle(box).gridTemplateColumns;
+  if (!tpl || tpl === "none") return; // đang ẩn (tab khác): lần vẽ sau sẽ tính
+  const cols = tpl.split(" ").filter(Boolean).length || 1;
+  for (const g of box.querySelectorAll(".group")) {
+    const n = Math.min(+g.dataset.n || 1, cols);
+    g.style.gridColumn = n >= cols ? "1 / -1" : `span ${n}`;
+  }
+}
+addEventListener("resize", fitGroups);
 
 function renderCustSelects() {
   const opts = S.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");

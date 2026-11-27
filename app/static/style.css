@@ -362,3 +362,25 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
   #dTargets tr.click:hover td { background: none; }
   #dTargets tr.click:active { background: var(--card-2); }
 }
+
+/* ---------- 0.2.5: nhóm khách nối tiếp nhau theo hàng ngang ---------- */
+#groups.flow {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 22px 12px;
+}
+/* số cột mỗi nhóm chiếm do fitGroups() trong app.js đặt; thẻ thẳng cột nhờ subgrid */
+#groups.flow .group {
+  margin: 0; min-width: 0; display: grid; grid-template-columns: subgrid;
+  grid-template-rows: auto 1fr;
+}
+#groups.flow .group > .g-head,
+#groups.flow .group > .grid { grid-column: 1 / -1; }
+#groups.flow .group > .grid { grid-template-columns: subgrid; align-items: stretch; }
+#groups.flow .g-head { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+#groups.flow .g-head > * { white-space: nowrap; flex-shrink: 0; }
+#groups.flow .g-head > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  #groups.flow { grid-template-columns: 1fr; }
+  #groups.flow .g-head { flex-wrap: wrap; }
+  #groups.flow .g-head > .muted { white-space: normal; }
+}

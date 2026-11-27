@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.2.5 (27/11/2026)
+
+- **Nhóm khách xếp nối tiếp theo hàng ngang.** Mỗi khách chiếm đúng số cột bằng số router của mình, nên mấy khách chỉ có 1 router nằm chung một hàng, không còn để trống nửa màn hình. Khách nhiều router hơn số cột thì chiếm cả hàng. Thẻ router vẫn thẳng cột giữa các khách.
+- Sửa lỗi router RouterOS v6 không hiện băng thông WAN (↓↑ ra "–", biểu đồ trống): v6 ghi `reachable via  ether1` với 2 dấu cách nên app không tách được tên cổng. Cũng sửa cho WAN PPPoE trên v6.
+
 ## 0.2.4 (27/11/2026)
 
 - **Thêm router ở xa qua WireGuard bằng 2 đoạn lệnh.** App tự chọn IP đường hầm còn trống, tự tạo cặp khoá WireGuard (X25519 viết bằng Python thuần, đã kiểm tra theo test vector RFC 7748), tạo user API chỉ đọc với mật khẩu riêng cho từng router, rồi ráp sẵn lệnh cho router ở xa và router trung tâm. Lệnh dán lại nhiều lần vẫn được. Mục cài đặt mới: **Đường hầm WireGuard** trong tab Cài đặt.
