@@ -108,6 +108,17 @@
         </div>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>Router ở xa qua API-SSL</h2></div>
+        <p class="muted small">Router khách chỉ cho địa chỉ này vào cổng API-SSL. Nên điền tên DDNS nhà (vd của IP Cloud MikroTik) để IP nhà đổi vẫn vào được. Để trống thì lấy địa chỉ router trung tâm WireGuard.</p>
+        <form id="sslForm" class="form-grid" autocomplete="off">
+          <label class="span2">IP công cộng hoặc DDNS nơi đặt máy RosPatrol *<input name="home_addr" placeholder="vd xxxx.sn.mynetname.net"></label>
+        </form>
+        <div class="row gap wrap" style="margin-top:12px">
+          <button class="btn primary" id="sslSave">Lưu</button>
+          <span class="muted small" id="sslStatus"></span>
+        </div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>Lệnh tạo user trên router</h2></div>
         <p class="muted small">Dán vào Terminal của từng router (đổi mật khẩu cho trùng ROUTER_PASS). Quyền <b>test</b> để router chạy được lệnh ping thiết bị. Nếu router đang có app khác dùng API thì giữ IP cũ trong <code>address=</code>.</p>
         <pre class="code" id="rosSnippet"></pre>
@@ -147,13 +158,15 @@
     <h2 id="mTitle">Thêm router</h2>
     <div class="seg wide" id="connSeg" style="margin-bottom:12px">
       <button type="button" data-c="direct" class="on">Trong mạng / IP trực tiếp</button>
+      <button type="button" data-c="ssl">Router ở xa (API-SSL)</button>
       <button type="button" data-c="wireguard">Router ở xa (WireGuard)</button>
     </div>
+    <p class="muted small hidden" id="sslHint">Dùng khi router khách có IP công cộng (tĩnh hoặc DDNS) và vào được cổng 8729 từ ngoài. App tạo mật khẩu riêng rồi đưa <b>một</b> đoạn lệnh dán vào router khách, router nhà không phải làm gì. Chạy được cả RouterOS v6. Router nằm sau NAT nhà mạng thì dùng WireGuard.</p>
     <p class="muted small hidden" id="wgHint">App tự chọn IP đường hầm, tự tạo khoá và mật khẩu riêng, rồi đưa 2 đoạn lệnh để dán: một vào router này, một vào router trung tâm.</p>
     <div class="form-grid">
       <label>Tên hiển thị *<input name="name" required placeholder="vd: moc-q9"></label>
       <label>Khách hàng<select name="customer_id" id="fCustomer"></select></label>
-      <label class="span2 c-direct">Địa chỉ (IP hoặc tên miền) *<input name="host" placeholder="10.11.12.101"></label>
+      <label class="span2 c-host"><span id="hostLabel">Địa chỉ (IP hoặc tên miền) *</span><input name="host" placeholder="10.11.12.101"></label>
       <label class="span2 c-wg hidden">IP đường hầm<input name="tunnel_ip" id="fTunnel" placeholder=""></label>
       <label>Địa điểm<input name="site" placeholder="vd: Quận 9"></label>
       <label class="c-direct">Cổng API<input name="port" type="number" value="8728"></label>
@@ -235,9 +248,9 @@
     <p class="muted small" id="wgInfo"></p>
     <div class="step"><div class="step-head"><b>Bước 1.</b> Mở WinBox vào <b id="wgName"></b> → New Terminal → dán đoạn này <button type="button" class="btn small" data-copy="wgRemote">Copy</button></div>
       <pre class="code" id="wgRemote"></pre></div>
-    <div class="step"><div class="step-head"><b>Bước 2.</b> Mở WinBox vào <b>router trung tâm</b> → New Terminal → dán đoạn này <button type="button" class="btn small" data-copy="wgHub">Copy</button></div>
+    <div class="step" id="wgStep2"><div class="step-head"><b>Bước 2.</b> Mở WinBox vào <b>router trung tâm</b> → New Terminal → dán đoạn này <button type="button" class="btn small" data-copy="wgHub">Copy</button></div>
       <pre class="code" id="wgHub"></pre></div>
-    <p class="muted small">Đoạn lệnh có khoá riêng của router nên chỉ hiện một lần, app không lưu lại. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh WireGuard</b> để tạo lại (khoá cũ sẽ hết dùng được). Dán lại nhiều lần cũng không sao.</p>
+    <p class="muted small" id="wgNote">Đoạn lệnh có khoá riêng của router nên chỉ hiện một lần, app không lưu lại. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh WireGuard</b> để tạo lại (khoá cũ sẽ hết dùng được). Dán lại nhiều lần cũng không sao.</p>
     <div class="test-line" id="wgResult"></div>
     <div class="modal-foot">
       <span class="spacer"></span>

@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import collector
+import sslsetup
 import wireguard
 from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest
@@ -22,7 +23,7 @@ from secretbox import SecretBox
 from store import CUSTOMER_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 
 CFG = dict(os.environ)
 
@@ -361,6 +362,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if p.startswith("/api/wg/"):
             return self.wg_api(method, p)
+        if p.startswith("/api/ssl/"):
+            return self.ssl_api(method, p)
 
         # ---------- khách hàng ----------
         if p == "/api/customers":
@@ -476,6 +479,7 @@ class Handler(BaseHTTPRequestHandler):
     def _wg_scripts(self, r, s):
         priv, pub = wireguard.generate_keypair()
         api_user = r.get("username") or DEFAULTS["user"] or "rospatrol"
+        sslsetup.check_api_user(api_user)
         api_pass = r.get("password") or wireguard.random_password()
         store.update_router(r["id"], {"wg_pubkey": pub, "password": api_pass, "username": api_user,
                                       "conn_type": "wireguard"})
@@ -501,6 +505,7 @@ class Handler(BaseHTTPRequestHandler):
             if miss:
                 raise ValueError("Chưa cài đặt đường hầm WireGuard: thiếu " + ", ".join(miss)
                                  + ". Vào tab Cài đặt để điền.")
+            sslsetup.check_api_user(DEFAULTS["user"] or "rospatrol")
             body = self._json()
             data = clean_router_input({k: body.get(k) for k in ("name", "site", "notes", "customer_id", "wan_iface",
                                                                 "enabled", "alerts") if k in body} | {"host": "0.0.0.0"})
@@ -525,6 +530,62 @@ class Handler(BaseHTTPRequestHandler):
             collector.forget(r["id"])
             store.add_event(r["id"], "info", "wg", "Tạo lại khoá và lệnh WireGuard")
             return self._send(200, self._wg_scripts(r, s))
+        return self._send(404, {"error": "không tìm thấy"})
+
+    # ---------- API-SSL (router khách có IP công cộng) ----------
+    def _ssl_settings(self):
+        raw = store.meta("ssl_settings")
+        s = dict(sslsetup.DEFAULT_SETTINGS)
+        if raw:
+            s.update(json.loads(raw))
+        if not s.get("home_addr"):  # chưa điền thì lấy địa chỉ router trung tâm WireGuard (thường là nhà)
+            s["home_addr"] = self._wg_settings().get("hub_endpoint") or ""
+        return s
+
+    def _ssl_script(self, r, s):
+        api_user = r.get("username") or DEFAULTS["user"] or "rospatrol"
+        sslsetup.check_api_user(api_user)
+        api_pass = wireguard.random_password()
+        store.update_router(r["id"], {"password": api_pass, "username": api_user, "conn_type": "ssl"})
+        return {
+            "router": public_router(store.router(r["id"])),
+            "remote_script": sslsetup.remote_script(s, r["name"], api_user, api_pass),
+        }
+
+    def ssl_api(self, method, p):
+        s = self._ssl_settings()
+        if p == "/api/ssl/settings" and method == "GET":
+            return self._send(200, {"settings": s, "missing": sslsetup.missing_settings(s)})
+        if p == "/api/ssl/settings" and method == "PUT":
+            s = sslsetup.clean_settings(self._json())
+            store.set_meta("ssl_settings", json.dumps(s))
+            return self._send(200, {"settings": self._ssl_settings(), "missing": sslsetup.missing_settings(s)})
+        if p == "/api/ssl/routers" and method == "POST":
+            miss = sslsetup.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa điền " + ", ".join(miss) + " trong tab Cài đặt.")
+            sslsetup.check_api_user(DEFAULTS["user"] or "rospatrol")
+            body = self._json()
+            data = clean_router_input({k: body.get(k) for k in ("name", "host", "site", "notes", "customer_id",
+                                                                "wan_iface", "enabled", "alerts") if k in body})
+            data.update({"port": 8729, "use_ssl": True, "username": DEFAULTS["user"] or "rospatrol",
+                         "password": wireguard.random_password(), "conn_type": "ssl"})
+            rid = store.add_router(data)
+            r = store.router(rid)
+            store.add_event(rid, "info", "added", f"Thêm router {r['name']} qua API-SSL ({r['host']}:8729)")
+            return self._send(201, self._ssl_script(r, s))
+        m = re.match(r"^/api/ssl/routers/(\d+)$", p)
+        if m and method == "POST":
+            r = store.router(int(m.group(1)))
+            if not r:
+                return self._send(404, {"error": "không có router này"})
+            miss = sslsetup.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa điền " + ", ".join(miss) + " trong tab Cài đặt.")
+            store.update_router(r["id"], {"port": r.get("port") or 8729, "use_ssl": True})
+            collector.forget(r["id"])
+            store.add_event(r["id"], "info", "ssl", "Tạo lại mật khẩu và lệnh API-SSL")
+            return self._send(200, self._ssl_script(store.router(r["id"]), s))
         return self._send(404, {"error": "không tìm thấy"})
 
     def _safe_next_ip(self, s):

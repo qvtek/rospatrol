@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.2.6 (27/11/2026)
+
+- **Thêm router ở xa qua API-SSL bằng 1 đoạn lệnh.** Dùng cho router khách có IP công cộng (tĩnh hoặc DDNS). Chỉ dán vào router khách, router nhà không phải làm gì. Đoạn lệnh tạo chứng chỉ tự ký (nếu api-ssl chưa có), bật api-ssl, tạo user chỉ đọc với mật khẩu riêng, cho tên DDNS nhà vào address-list `RosPatrol` (IP nhà đổi vẫn vào được), và chỉ thêm rule mở cổng khi router có rule drop ở chain input, đặt ngay trên rule drop đầu tiên. Chạy được cả RouterOS v6.
+- Mục cài đặt mới **Router ở xa qua API-SSL**: điền IP/DDNS nhà một lần.
+- Chặn tạo lệnh (WireGuard lẫn API-SSL) khi `ROUTER_USER` là `admin`, vì đoạn lệnh sẽ đổi mật khẩu và hạ quyền user đó.
+
 ## 0.2.5 (27/11/2026)
 
 - **Nhóm khách xếp nối tiếp theo hàng ngang.** Mỗi khách chiếm đúng số cột bằng số router của mình, nên mấy khách chỉ có 1 router nằm chung một hàng, không còn để trống nửa màn hình. Khách nhiều router hơn số cột thì chiếm cả hàng. Thẻ router vẫn thẳng cột giữa các khách.

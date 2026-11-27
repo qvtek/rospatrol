@@ -138,6 +138,7 @@ function cardHTML(r, showCust) {
     badges.push(`<span class="badge ${!unk && r.targets_down ? "bad" : ""}">Thiết bị ${unk ? "?" : ok}/${r.targets_total}</span>`);
   }
   if (r.conn_type === "wireguard") badges.push(`<span class="badge">WireGuard</span>`);
+  if (r.conn_type === "ssl") badges.push(`<span class="badge">API-SSL</span>`);
   if (d.fw_upgrade) badges.push(`<span class="badge warn">Firmware cũ</span>`);
   if (r.password_error) badges.push(`<span class="badge bad">Lỗi giải mã mật khẩu</span>`);
   return `<article class="card s-${si.cls}" data-id="${r.id}">
@@ -146,7 +147,7 @@ function cardHTML(r, showCust) {
       <span class="pill p-${si.cls}">${esc(si.text)}</span>
     </div>
     ${badges.length ? `<div class="badges">${badges.join("")}</div>` : ""}
-    ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}${r.conn_type === "wireguard" && !st.last_seen ? "<br>Chưa kết nối được lần nào. Đã dán đủ 2 đoạn lệnh WireGuard chưa?" : ""}</div>` : ""}
+    ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}${r.conn_type === "wireguard" && !st.last_seen ? "<br>Chưa kết nối được lần nào. Đã dán đủ 2 đoạn lệnh WireGuard chưa?" : ""}${r.conn_type === "ssl" && !st.last_seen ? "<br>Chưa kết nối được lần nào. Đã dán lệnh API-SSL vào router chưa?" : ""}</div>` : ""}
     <div class="c-metrics${stale}">
       ${meter("CPU", d.cpu, 100, "%", 70, S.info.cpu_alert || 90)}
       ${meter("RAM", memP, 100, "%", 80, 92)}
@@ -452,7 +453,8 @@ async function refreshDrawer(full) {
   $("#dTitle").innerHTML = `${esc(r.name)} <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(r) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>` : ""}`;
   $("#dSub").textContent = [custName(r.customer_id), r.site, r.host + ":" + r.port, d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
   $("#dMaint").textContent = inMaint(r) ? "Đang bảo trì ▾" : "Bảo trì ▾";
-  $("#dWg").classList.toggle("hidden", r.conn_type !== "wireguard");
+  $("#dWg").classList.toggle("hidden", !["wireguard", "ssl"].includes(r.conn_type));
+  $("#dWg").textContent = r.conn_type === "ssl" ? "Lệnh API-SSL" : "Lệnh WireGuard";
 
   const info = [
     ["Model", d.model], ["RouterOS", d.version], ["Firmware", d.firmware ? d.firmware + (d.fw_upgrade ? ` (nên nâng lên ${d.fw_upgrade})` : "") : null], ["Serial", d.serial],
@@ -618,13 +620,25 @@ $("#tDelete").onclick = async () => {
 function setConn(c) {
   S.conn = c;
   $$("#connSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === c));
-  const wg = c === "wireguard";
-  $$("#routerForm .c-direct").forEach((el) => el.classList.toggle("hidden", wg));
+  const wg = c === "wireguard", ssl = c === "ssl";
+  $$("#routerForm .c-direct").forEach((el) => el.classList.toggle("hidden", c !== "direct"));
   $$("#routerForm .c-wg").forEach((el) => el.classList.toggle("hidden", !wg));
+  $$("#routerForm .c-host").forEach((el) => el.classList.toggle("hidden", wg));
   $("#wgHint").classList.toggle("hidden", !wg);
+  $("#sslHint").classList.toggle("hidden", !ssl);
+  $("#hostLabel").textContent = ssl ? "IP công cộng hoặc DDNS của router khách *" : "Địa chỉ (IP hoặc tên miền) *";
+  $("#routerForm").elements.host.placeholder = ssl ? "vd 113.161.35.237 hoặc xxxx.sn.mynetname.net" : "10.11.12.101";
   $("#routerForm").elements.host.required = !wg;
-  $("#mSubmit").textContent = wg ? "Tạo lệnh" : "Lưu";
+  $("#mSubmit").textContent = c === "direct" ? "Lưu" : "Tạo lệnh";
   $("#testResult").textContent = "";
+  if (ssl) {
+    api("GET", "/api/ssl/settings").then((d) => {
+      if (d.missing.length) {
+        $("#testResult").className = "test-line bad";
+        $("#testResult").textContent = "Chưa điền " + d.missing.join(", ") + ". Vào tab Cài đặt, mục Router ở xa qua API-SSL.";
+      }
+    }).catch(() => {});
+  }
   if (wg) {
     api("GET", "/api/wg/settings").then((d) => {
       $("#fTunnel").placeholder = d.next_ip ? `để trống = tự chọn (${d.next_ip})` : "hết IP trống";
@@ -673,12 +687,19 @@ function closeForm() { $("#modal").classList.add("hidden"); }
 // ---------------- lệnh WireGuard ----------------
 function showWg(res) {
   const r = res.router;
+  const ssl = !res.hub_script;
   S.wgRouterId = r.id;
-  $("#wgTitle").textContent = `Đưa ${r.name} về qua WireGuard`;
+  $("#wgTitle").textContent = ssl ? `Thêm ${r.name} qua API-SSL` : `Đưa ${r.name} về qua WireGuard`;
   $("#wgName").textContent = r.name;
-  $("#wgInfo").textContent = `IP đường hầm: ${res.tunnel_ip} · User API: ${r.username} (mật khẩu riêng, đã lưu trong app)`;
+  $("#wgInfo").textContent = ssl
+    ? `Địa chỉ: ${r.host}:${r.port} · User API: ${r.username} (mật khẩu riêng, đã lưu trong app). Router nhà không cần dán gì.`
+    : `IP đường hầm: ${res.tunnel_ip} · User API: ${r.username} (mật khẩu riêng, đã lưu trong app)`;
   $("#wgRemote").textContent = res.remote_script;
-  $("#wgHub").textContent = res.hub_script;
+  $("#wgHub").textContent = res.hub_script || "";
+  $("#wgStep2").classList.toggle("hidden", ssl);
+  $("#wgNote").innerHTML = ssl
+    ? "Đoạn lệnh có mật khẩu riêng nên chỉ hiện một lần. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh API-SSL</b> để tạo lại. Router đặt sau modem nhà mạng thì phải mở cổng 8729 trên modem về router. Dán lại nhiều lần cũng không sao."
+    : "Đoạn lệnh có khoá riêng của router nên chỉ hiện một lần, app không lưu lại. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh WireGuard</b> để tạo lại (khoá cũ sẽ hết dùng được). Dán lại nhiều lần cũng không sao.";
   $("#wgResult").textContent = "";
   $("#wgResult").className = "test-line";
   $("#wgModal").classList.remove("hidden");
@@ -717,14 +738,18 @@ $("#wgCheck").onclick = async (e) => {
     const r = await api("POST", `/api/routers/${S.wgRouterId}/poll`);
     const st = r.state || {};
     if (st.status === "online") { out.className = "test-line ok"; out.textContent = `✓ Kết nối được: ${st.data?.model || ""} · RouterOS ${st.data?.version || ""}`; }
-    else { out.className = "test-line bad"; out.textContent = "✗ Chưa kết nối được: " + (st.error || "chờ thêm chút rồi thử lại") + ". Kiểm tra đã dán đủ 2 đoạn chưa, và router ở xa có ra Internet không."; }
+    else { out.className = "test-line bad"; out.textContent = "✗ Chưa kết nối được: " + (st.error || "chờ thêm chút rồi thử lại") + (S.openRouter?.conn_type === "ssl" || $("#wgStep2").classList.contains("hidden")
+      ? ". Kiểm tra đã dán lệnh chưa, router có IP công cộng không, modem trước router đã mở cổng 8729 chưa."
+      : ". Kiểm tra đã dán đủ 2 đoạn chưa, và router ở xa có ra Internet không."); }
   } catch (err) { out.className = "test-line bad"; out.textContent = "✗ " + err.message; }
   e.target.disabled = false;
   loadOverview();
 };
 $("#dWg").onclick = async () => {
-  if (!confirm("Tạo khoá và mật khẩu mới cho router này? Phải dán lại cả 2 đoạn lệnh, khoá cũ sẽ hết dùng được.")) return;
-  try { showWg(await api("POST", `/api/wg/routers/${S.open}`)); } catch (err) { toast(err.message); }
+  const ssl = S.openRouter?.conn_type === "ssl";
+  if (!confirm(ssl ? "Tạo mật khẩu mới cho router này? Phải dán lại đoạn lệnh, mật khẩu cũ sẽ hết dùng được."
+    : "Tạo khoá và mật khẩu mới cho router này? Phải dán lại cả 2 đoạn lệnh, khoá cũ sẽ hết dùng được.")) return;
+  try { showWg(await api("POST", `/api/${ssl ? "ssl" : "wg"}/routers/${S.open}`)); } catch (err) { toast(err.message); }
 };
 
 const WG_FIELDS = ["hub_pubkey", "hub_endpoint", "hub_port", "hub_interface", "subnet", "hub_ip", "monitor_ip", "pool_start", "remote_interface"];
@@ -746,6 +771,23 @@ $("#wgSave").onclick = async (e) => {
   e.target.disabled = true;
   try { wgStatus(await api("PUT", "/api/wg/settings", o)); toast("Đã lưu cài đặt WireGuard"); }
   catch (err) { $("#wgStatus").textContent = err.message; }
+  e.target.disabled = false;
+};
+
+async function loadSslSettings() {
+  try {
+    const d = await api("GET", "/api/ssl/settings");
+    $("#sslForm").elements.home_addr.value = d.settings.home_addr || "";
+    sslStatus(d);
+  } catch (e) { console.warn(e); }
+}
+function sslStatus(d) {
+  $("#sslStatus").textContent = d.missing.length ? "Còn thiếu: " + d.missing.join(", ") : "Sẵn sàng.";
+}
+$("#sslSave").onclick = async (e) => {
+  e.target.disabled = true;
+  try { sslStatus(await api("PUT", "/api/ssl/settings", { home_addr: $("#sslForm").elements.home_addr.value.trim() })); toast("Đã lưu"); }
+  catch (err) { $("#sslStatus").textContent = err.message; }
   e.target.disabled = false;
 };
 
@@ -803,7 +845,7 @@ function setTab(t) {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
   if (t === "events") loadEvents();
-  if (t === "settings") { renderSettings(); loadWgSettings(); }
+  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); }
   if (t === "customers") renderCustomers();
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
@@ -846,9 +888,9 @@ $("#mTest").onclick = async (e) => {
 $("#routerForm").onsubmit = async (e) => {
   e.preventDefault();
   const data = formData();
-  if (!S.editing && S.conn === "wireguard") {
+  if (!S.editing && (S.conn === "wireguard" || S.conn === "ssl")) {
     try {
-      const res = await api("POST", "/api/wg/routers", data);
+      const res = await api("POST", S.conn === "ssl" ? "/api/ssl/routers" : "/api/wg/routers", data);
       closeForm();
       showWg(res);
       loadOverview();
