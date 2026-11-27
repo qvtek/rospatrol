@@ -58,11 +58,12 @@ def remote_script(s, router_name, api_user, api_pass):
 /ip firewall address-list remove [find list="RosPatrol"]
 /ip firewall address-list add list="RosPatrol" address={home} comment="RosPatrol: IP nha"
 /ip firewall filter remove [find comment="RosPatrol"]
+:local port [:tostr [/ip service get api-ssl port]]
 :local drop [/ip firewall filter find chain=input action=drop disabled=no]
 :if ([:len $drop] > 0) do={{
-  /ip firewall filter add chain=input protocol=tcp dst-port=[/ip service get api-ssl port] src-address-list="RosPatrol" action=accept comment="RosPatrol" place-before=[:pick $drop 0]
+  /ip firewall filter add chain=input protocol=tcp dst-port=$port src-address-list="RosPatrol" action=accept comment="RosPatrol" place-before=[:pick $drop 0]
 }}
 :local only [/ip service get api-ssl address]
 :if ([:len $only] > 0) do={{ :put "CHU Y: api-ssl dang chi cho $only vao. Xoa gioi han do hoac them IP nha, khong thi RosPatrol khong vao duoc." }}
-:put ("RosPatrol: xong. API-SSL cong " . [/ip service get api-ssl port] . ". Bam Kiem tra ket noi.")
+:put ("RosPatrol: xong. API-SSL cong " . $port . ". Bam Kiem tra ket noi.")
 }}"""
