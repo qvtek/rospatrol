@@ -1,0 +1,22 @@
+# Chạy RosPatrol bằng image dựng sẵn.
+# Đặt mật khẩu và token trong file .env cạnh file này (xem README).
+services:
+  rospatrol:
+    image: ghcr.io/qvtek/rospatrol:latest
+    container_name: rospatrol
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      POLL_INTERVAL: 30
+      DIGEST_TIME: "08:00"
+      ROSPATROL_PASSWORD: ${ROSPATROL_PASSWORD:-}
+      ROUTER_USER: ${ROUTER_USER:-rospatrol}
+      ROUTER_PASS: ${ROUTER_PASS:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      GOTIFY_URL: ${GOTIFY_URL:-}
+      GOTIFY_TOKEN: ${GOTIFY_TOKEN:-}

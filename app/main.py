@@ -1,0 +1,511 @@
+"""RosPatrol - giám sát router MikroTik (RouterOS). Chạy: python main.py"""
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import collector
+from alerts import Monitor, Notifier
+from digest import DigestScheduler, build_digest
+from routeros import RouterOS, RouterOSError
+from secretbox import SecretBox
+from store import CUSTOMER_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
+
+APP_NAME = "RosPatrol"
+VERSION = "0.2.3"
+
+CFG = dict(os.environ)
+
+
+def env(name, default=""):
+    """Đọc ROSPATROL_<name>, vẫn nhận tên cũ MIKMON_<name> cho bản cài từ trước khi đổi tên."""
+    return CFG.get("ROSPATROL_" + name) or CFG.get("MIKMON_" + name) or default
+
+
+DATA_DIR = CFG.get("DATA_DIR", "/data")
+PORT = int(CFG.get("PORT", 8080))
+POLL_INTERVAL = max(10, int(CFG.get("POLL_INTERVAL", 30)))
+RETENTION_DAYS = int(CFG.get("RETENTION_DAYS", 14))
+UI_PASSWORD = env("PASSWORD")
+DEMO = env("DEMO") in ("1", "true", "yes")
+DEFAULTS = {"user": CFG.get("ROUTER_USER", ""), "password": CFG.get("ROUTER_PASS", "")}
+DIGEST_TIME = CFG.get("DIGEST_TIME", "08:00")
+TZ_NAME = CFG.get("TZ", "Asia/Ho_Chi_Minh")
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+os.makedirs(DATA_DIR, exist_ok=True)
+box = SecretBox(DATA_DIR, env("SECRET"))
+DB_PATH = os.path.join(DATA_DIR, "rospatrol.db")
+_old_db = os.path.join(DATA_DIR, "mikmon.db")
+if not os.path.exists(DB_PATH) and os.path.exists(_old_db):  # bản cài từ thời tên MikMon
+    for suffix in ("", "-wal", "-shm"):
+        if os.path.exists(_old_db + suffix):
+            os.rename(_old_db + suffix, DB_PATH + suffix)
+store = Store(DB_PATH, box)
+notifier = Notifier(CFG)
+monitor = Monitor(store, notifier, CFG)
+digest = DigestScheduler(store, monitor, notifier, POLL_INTERVAL, DIGEST_TIME, TZ_NAME)
+
+if DEMO:
+    import demo
+    demo.seed(store)
+    POLL = demo.poll_router
+else:
+    POLL = collector.poll_router
+
+pool = ThreadPoolExecutor(max_workers=int(CFG.get("WORKERS", 8)))
+_poll_locks = {}
+
+
+def poll_one(router):
+    lock = _poll_locks.setdefault(router["id"], threading.Lock())
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        targets = store.targets(router["id"], only_enabled=True)
+        res = POLL(router, DEFAULTS, targets=targets)
+        router = store.router(router["id"])  # lấy bản mới (có thể vừa bật bảo trì)
+        if not router:
+            return
+        store.add_sample(router["id"], res)
+        monitor.process(router, res)
+        if res["ok"] and res.get("targets"):
+            monitor.process_targets(router, targets, res["targets"], res["ts"])
+            store.add_target_samples([(tid, res["ts"], 1 if r["ok"] else 0, r["rtt"], r["loss"])
+                                      for tid, r in res["targets"].items()])
+    except Exception as e:  # noqa: BLE001
+        print(f"[poll] {router['name']}: {e!r}", flush=True)
+    finally:
+        lock.release()
+
+
+def poller():
+    last_cleanup = 0
+    while True:
+        start = time.time()
+        for r in store.routers(only_enabled=True):
+            pool.submit(poll_one, r)
+        if start - last_cleanup > 3600:
+            store.cleanup(RETENTION_DAYS)
+            last_cleanup = start
+        time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
+
+
+# ---------------- đăng nhập ----------------
+def _token():
+    return hmac.new(UI_PASSWORD.encode(), b"rospatrol-session-v1", hashlib.sha256).hexdigest()
+
+
+_login_fails = {}  # ip -> (số lần sai, khoá tới lúc)
+
+
+# ---------------- chuyển đổi dữ liệu ----------------
+def public_target(t, router_state=None):
+    out = {k: t.get(k) for k in TARGET_FIELDS}
+    out["id"] = t["id"]
+    st = monitor.target_state(t["id"])
+    if not t.get("enabled"):
+        st["status"] = "disabled"
+    elif router_state and router_state != "online":
+        st["status"] = "unknown"
+    out["state"] = st
+    return out
+
+
+def public_router(r, with_state=True, uptime=None, detail=False):
+    out = {k: r.get(k) for k in ROUTER_FIELDS if k != "password"}
+    out["id"] = r["id"]
+    out["has_password"] = bool(r.get("password"))
+    out["password_error"] = bool(r.get("password_error"))
+    out["maint_until"] = r.get("maint_until") or 0
+    if with_state:
+        st = monitor.get(r["id"])
+        if not r.get("enabled"):
+            st["status"] = "disabled"
+        if not detail and st.get("data"):
+            st["data"] = {k: v for k, v in st["data"].items() if k not in ("interfaces", "netwatch")}
+        out["state"] = st
+        if uptime is not None:
+            out["uptime_24h"] = uptime.get(r["id"])
+        ts = [public_target(t, st.get("status")) for t in store.targets(r["id"])]
+        active = [t for t in ts if t["enabled"]]
+        out["targets_total"] = len(active)
+        out["targets_down"] = sum(1 for t in active if t["state"]["status"] == "down")
+        if detail:
+            out["targets"] = ts
+    return out
+
+
+def _bool(v):
+    return 1 if v in (True, 1, "1", "true", "on") else 0
+
+
+def clean_router_input(body, partial=False):
+    data = {}
+    for f in ROUTER_FIELDS:
+        if f in body:
+            v = body[f]
+            if f == "port":
+                v = int(v or 8728)
+            elif f == "customer_id":
+                v = int(v) if v not in (None, "", 0, "0") else None
+            elif f in ("use_ssl", "enabled", "alerts"):
+                v = _bool(v)
+            else:
+                v = str(v or "").strip()
+            data[f] = v
+    if not partial and (not data.get("name") or not data.get("host")):
+        raise ValueError("Cần nhập tên và địa chỉ router")
+    if "host" in data and not re.match(r"^[A-Za-z0-9.\-:\[\]]+$", data["host"]):
+        raise ValueError("Địa chỉ router không hợp lệ")
+    if data.get("customer_id") and not store.customer(data["customer_id"]):
+        raise ValueError("Khách hàng không tồn tại")
+    return data
+
+
+def clean_customer_input(body, partial=False):
+    data = {f: str(body[f] or "").strip() for f in CUSTOMER_FIELDS if f in body}
+    if not partial and not data.get("name"):
+        raise ValueError("Cần nhập tên khách hàng")
+    if data.get("tg_chat") and not re.match(r"^-?\d+$|^@\w+$", data["tg_chat"]):
+        raise ValueError("Chat ID Telegram phải là số (vd -1001234567890) hoặc @tenkenh")
+    return data
+
+
+def clean_target_input(body, partial=False):
+    data = {}
+    for f in TARGET_FIELDS:
+        if f in body and f != "router_id":
+            v = body[f]
+            data[f] = _bool(v) if f in ("enabled", "alerts") else str(v or "").strip()
+    if "kind" in data and data["kind"] not in ("device", "wan"):
+        data["kind"] = "device"
+    if data.get("kind") == "wan" and not data.get("address"):
+        data["address"] = "8.8.8.8"
+    if not partial and (not data.get("name") or not data.get("address")):
+        raise ValueError("Cần nhập tên và địa chỉ cần ping")
+    for k in ("address", "interface", "routing_table"):
+        if data.get(k) and not re.match(r"^[A-Za-z0-9.\-:_/\[\]]+$", data[k]):
+            raise ValueError(f"Giá trị '{data[k]}' không hợp lệ")
+    return data
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = APP_NAME
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # ---------- tiện ích ----------
+    def _send(self, code, body=b"", ctype="application/json; charset=utf-8", headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "same-origin")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        return json.loads(self.rfile.read(min(n, 1_000_000)) or b"{}")
+
+    def _client_ip(self):
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def _authed(self):
+        if not UI_PASSWORD:
+            return True
+        c = SimpleCookie(self.headers.get("Cookie", ""))
+        return "rospatrol" in c and hmac.compare_digest(c["rospatrol"].value, _token())
+
+    def _static(self, rel):
+        path = os.path.normpath(os.path.join(STATIC, rel))
+        if not path.startswith(STATIC) or not os.path.isfile(path):
+            return self._send(404, {"error": "không tìm thấy"})
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        with open(path, "rb") as f:
+            self._send(200, f.read(), ctype)
+
+    # ---------- định tuyến ----------
+    def do_GET(self):
+        self._route("GET")
+
+    def do_HEAD(self):
+        self._route("GET")
+
+    def do_POST(self):
+        self._route("POST")
+
+    def do_PUT(self):
+        self._route("PUT")
+
+    def do_DELETE(self):
+        self._route("DELETE")
+
+    def _route(self, method):
+        url = urlparse(self.path)
+        p, q = url.path, parse_qs(url.query)
+        try:
+            if p == "/healthz":
+                return self._send(200, {"ok": True, "version": VERSION})
+            if method == "GET" and (p == "/" or p.startswith("/static/")):
+                return self._static("index.html" if p == "/" else p[len("/static/"):])
+            if not p.startswith("/api/"):
+                return self._send(404, {"error": "không tìm thấy"})
+            # chống CSRF: lệnh thay đổi phải có header riêng mà trang khác không gửi được
+            if method != "GET" and self.headers.get("X-RosPatrol") != "1":
+                return self._send(403, {"error": "thiếu header X-RosPatrol"})
+            if p == "/api/login" and method == "POST":
+                return self.login()
+            if p == "/api/logout" and method == "POST":
+                return self._send(200, {"ok": True}, headers={
+                    "Set-Cookie": "rospatrol=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
+            if not self._authed():
+                return self._send(401, {"error": "cần đăng nhập"})
+            return self.api(method, p, q)
+        except ValueError as e:
+            return self._send(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            print(f"[http] {method} {p}: {e!r}", flush=True)
+            return self._send(500, {"error": str(e)})
+
+    def login(self):
+        body = self._json()
+        if not UI_PASSWORD:
+            return self._send(200, {"ok": True})
+        ip = self._client_ip()
+        fails, until = _login_fails.get(ip, (0, 0))
+        if until > time.time():
+            return self._send(429, {"error": f"sai quá nhiều lần, thử lại sau {int(until - time.time()) // 60 + 1} phút"})
+        if not hmac.compare_digest(str(body.get("password", "")).encode(), UI_PASSWORD.encode()):
+            fails += 1
+            _login_fails[ip] = (fails, time.time() + 300 if fails >= 5 else 0)
+            time.sleep(1)
+            return self._send(401, {"error": "sai mật khẩu"})
+        _login_fails.pop(ip, None)
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        return self._send(200, {"ok": True}, headers={
+            "Set-Cookie": f"rospatrol={_token()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{secure}"})
+
+    def api(self, method, p, q):
+        if p == "/api/info" and method == "GET":
+            return self._send(200, {
+                "app": APP_NAME, "version": VERSION, "demo": DEMO, "poll_interval": POLL_INTERVAL,
+                "channels": notifier.channels, "cpu_alert": monitor.cpu_alert, "temp_alert": monitor.temp_alert,
+                "down_after": monitor.down_after, "auth": bool(UI_PASSWORD),
+                "default_user": DEFAULTS["user"], "retention_days": RETENTION_DAYS,
+                "digest_time": DIGEST_TIME, "now": time.time(),
+            })
+
+        if p == "/api/overview" and method == "GET":
+            up = store.uptime_pct(24)
+            return self._send(200, {"routers": [public_router(r, uptime=up) for r in store.routers()],
+                                    "customers": store.customers(), "now": time.time()})
+
+        if p == "/api/events" and method == "GET":
+            lim = min(int((q.get("limit") or [200])[0]), 1000)
+            cid = int((q.get("customer") or [0])[0]) or None
+            return self._send(200, store.events(lim, customer_id=cid))
+
+        if p == "/api/test" and method == "POST":
+            return self.test_connection(self._json())
+
+        if p == "/api/notify-test" and method == "POST":
+            if not notifier.channels:
+                raise ValueError("Chưa cấu hình Telegram hay Gotify (biến môi trường)")
+            body = self._json()
+            extra = []
+            if body.get("customer_id"):
+                c = store.customer(int(body["customer_id"]))
+                if c and c.get("tg_chat"):
+                    extra.append(c["tg_chat"])
+            res = notifier.send(f"🔵 {APP_NAME}", "Thử thông báo: nhận được tin này là cấu hình đúng.", 5,
+                                extra_chats=extra, wait=True)
+            return self._send(200, res)
+
+        if p == "/api/digest" and method in ("GET", "POST"):
+            title, body = build_digest(store, monitor, POLL_INTERVAL, digest.tz)
+            sent = None
+            if method == "POST":
+                if not notifier.channels:
+                    raise ValueError("Chưa cấu hình Telegram hay Gotify")
+                sent = notifier.send(title, body, 4, wait=True)
+            return self._send(200, {"title": title, "body": body, "sent": sent})
+
+        # ---------- khách hàng ----------
+        if p == "/api/customers":
+            if method == "GET":
+                return self._send(200, store.customers())
+            if method == "POST":
+                cid = store.add_customer(clean_customer_input(self._json()))
+                return self._send(201, store.customer(cid))
+        m = re.match(r"^/api/customers/(\d+)(/[a-z]+)?$", p)
+        if m:
+            cid, sub = int(m.group(1)), m.group(2)
+            c = store.customer(cid)
+            if not c:
+                return self._send(404, {"error": "không có khách hàng này"})
+            if sub is None and method == "PUT":
+                store.update_customer(cid, clean_customer_input(self._json(), partial=True))
+                return self._send(200, store.customer(cid))
+            if sub is None and method == "DELETE":
+                store.delete_customer(cid)
+                return self._send(200, {"ok": True})
+            if sub == "/maintenance" and method == "POST":
+                ids = [r["id"] for r in store.routers() if r.get("customer_id") == cid]
+                until = self._maint(ids, self._json())
+                return self._send(200, {"ok": True, "maint_until": until, "routers": len(ids)})
+
+        # ---------- router ----------
+        if p == "/api/routers" and method == "POST":
+            data = clean_router_input(self._json())
+            new_id = store.add_router(data)
+            r = store.router(new_id)
+            store.add_event(new_id, "info", "added", f"Thêm router {r['name']} ({r['host']})")
+            if r["enabled"]:
+                pool.submit(poll_one, r)
+            return self._send(201, public_router(r))
+
+        m = re.match(r"^/api/routers/(\d+)(/[a-z]+)?$", p)
+        if m:
+            rid, sub = int(m.group(1)), m.group(2)
+            r = store.router(rid)
+            if not r:
+                return self._send(404, {"error": "không có router này"})
+            if sub is None and method == "GET":
+                out = public_router(r, uptime=store.uptime_pct(24), detail=True)
+                out["events"] = store.events(50, rid)
+                return self._send(200, out)
+            if sub is None and method == "PUT":
+                body = self._json()
+                if not body.get("password"):
+                    body.pop("password", None)  # để trống = giữ mật khẩu cũ
+                if body.get("clear_password"):
+                    body["password"] = ""
+                store.update_router(rid, clean_router_input(body, partial=True))
+                collector.forget(rid)
+                r = store.router(rid)
+                if r["enabled"]:
+                    pool.submit(poll_one, r)
+                return self._send(200, public_router(r))
+            if sub is None and method == "DELETE":
+                for t in store.targets(rid):
+                    monitor.forget_target(t["id"])
+                store.delete_router(rid)
+                monitor.forget(rid)
+                collector.forget(rid)
+                return self._send(200, {"ok": True})
+            if sub == "/history" and method == "GET":
+                hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
+                return self._send(200, store.history(rid, hours))
+            if sub == "/poll" and method == "POST":
+                poll_one(r)
+                return self._send(200, public_router(store.router(rid)))
+            if sub == "/maintenance" and method == "POST":
+                until = self._maint([rid], self._json())
+                return self._send(200, {"ok": True, "maint_until": until})
+            if sub == "/targets" and method == "POST":
+                data = clean_target_input(self._json())
+                data["router_id"] = rid
+                tid = store.add_target(data)
+                if r["enabled"]:
+                    pool.submit(poll_one, r)
+                return self._send(201, public_target(store.target(tid)))
+
+        m = re.match(r"^/api/targets/(\d+)(/[a-z]+)?$", p)
+        if m:
+            tid, sub = int(m.group(1)), m.group(2)
+            t = store.target(tid)
+            if not t:
+                return self._send(404, {"error": "không có thiết bị này"})
+            if sub is None and method == "PUT":
+                store.update_target(tid, clean_target_input(self._json(), partial=True))
+                monitor.forget_target(tid)
+                return self._send(200, public_target(store.target(tid)))
+            if sub is None and method == "DELETE":
+                store.delete_target(tid)
+                monitor.forget_target(tid)
+                return self._send(200, {"ok": True})
+            if sub == "/history" and method == "GET":
+                hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
+                return self._send(200, store.target_history(tid, hours))
+
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def _maint(self, router_ids, body):
+        minutes = float(body.get("minutes") or 0)
+        until = time.time() + minutes * 60 if minutes > 0 else 0
+        store.set_maintenance(router_ids, until)
+        for rid in router_ids:
+            r = store.router(rid)
+            if minutes > 0:
+                hhmm = datetime.fromtimestamp(until, digest.tz).strftime("%H:%M %d/%m")
+                store.add_event(rid, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.")
+            else:
+                store.add_event(rid, "info", "maint", "Tắt bảo trì.")
+            if r and r["enabled"] and minutes <= 0:
+                pool.submit(poll_one, r)
+        return until
+
+    def test_connection(self, body):
+        host = str(body.get("host", "")).strip()
+        rid = body.get("id")
+        pwd = body.get("password") or ""
+        user = body.get("username") or ""
+        if rid and not pwd:
+            old = store.router(int(rid)) or {}
+            pwd = old.get("password", "")
+        user = user or DEFAULTS["user"]
+        pwd = pwd or DEFAULTS["password"]
+        if not host:
+            raise ValueError("Chưa nhập địa chỉ")
+        if DEMO:
+            return self._send(200, {"ok": True, "identity": "demo", "version": "7.20.4", "model": "RB5009"})
+        t0 = time.time()
+        try:
+            with RouterOS(host, int(body.get("port") or 8728), user, pwd, timeout=6,
+                          use_ssl=_bool(body.get("use_ssl"))) as api:
+                res = (api.print("/system/resource") or [{}])[0]
+                ident = (api.print("/system/identity") or [{}])[0].get("name")
+            return self._send(200, {"ok": True, "identity": ident, "version": res.get("version"),
+                                    "model": res.get("board-name"),
+                                    "ms": round((time.time() - t0) * 1000)})
+        except (OSError, RouterOSError) as e:
+            return self._send(200, {"ok": False, "error": collector._err_text(e)})
+
+
+def main():
+    threading.Thread(target=poller, daemon=True).start()
+    digest.start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv.daemon_threads = True
+    print(f"{APP_NAME} {VERSION} chạy ở cổng {PORT} (chu kỳ {POLL_INTERVAL}s{', DEMO' if DEMO else ''})",
+          flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

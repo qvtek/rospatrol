@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RosPatrol</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e5484d'/><path d='M10 23V9h6.5a4.5 4.5 0 0 1 0 9H10m6-0.5L22 23' fill='none' stroke='white' stroke-width='2.8' stroke-linejoin='round' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-box">
+    <div class="brand big"><span class="logo"></span><span class="app-name">RosPatrol</span></div>
+    <label>Mật khẩu<input type="password" name="password" autocomplete="current-password" autofocus></label>
+    <button class="btn primary" type="submit">Đăng nhập</button>
+    <p class="err" id="loginErr"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand"><span class="logo"></span><span class="app-name">RosPatrol</span></div>
+    <nav class="tabs">
+      <button data-tab="routers" class="on">Router</button>
+      <button data-tab="customers">Khách hàng</button>
+      <button data-tab="events">Nhật ký</button>
+      <button data-tab="settings">Cài đặt</button>
+    </nav>
+    <div class="top-right">
+      <span id="demoTag" class="tag hidden">DEMO</span>
+      <button id="logoutBtn" class="btn ghost small hidden">Thoát</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ROUTER -->
+    <section id="tab-routers">
+      <div class="summary" id="summary"></div>
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Tìm tên, địa điểm, IP…">
+        <select id="custFilter" class="select"><option value="">Tất cả khách</option></select>
+        <div class="seg" id="filter">
+          <button data-f="all" class="on">Tất cả</button>
+          <button data-f="bad">Có vấn đề</button>
+        </div>
+        <button class="btn primary" id="addBtn">+ Thêm router</button>
+      </div>
+      <div id="groups"></div>
+      <div class="empty hidden" id="empty">
+        <h3>Chưa có router nào</h3>
+        <p>Bấm <b>+ Thêm router</b>, nhập IP của router (vd 10.11.12.101) và user API chỉ đọc.</p>
+      </div>
+    </section>
+
+    <!-- KHÁCH HÀNG -->
+    <section id="tab-customers" class="hidden">
+      <div class="toolbar">
+        <h2 class="grow">Khách hàng</h2>
+        <button class="btn primary" id="addCustBtn">+ Thêm khách</button>
+      </div>
+      <div id="custList" class="cust-grid"></div>
+      <div class="empty hidden" id="custEmpty">
+        <h3>Chưa có khách hàng</h3>
+        <p>Gom router theo khách để xem theo nhóm, bật bảo trì cả khách một lần và gửi cảnh báo vào nhóm Telegram riêng của khách.</p>
+      </div>
+    </section>
+
+    <!-- NHẬT KÝ -->
+    <section id="tab-events" class="hidden">
+      <div class="panel">
+        <div class="panel-head"><h2 class="grow">Nhật ký sự kiện</h2>
+          <select id="evCust" class="select"><option value="">Tất cả khách</option></select></div>
+        <div id="eventList" class="events"></div>
+      </div>
+    </section>
+
+    <!-- CÀI ĐẶT -->
+    <section id="tab-settings" class="hidden">
+      <div class="panel">
+        <div class="panel-head"><h2>Cấu hình đang chạy</h2><span class="muted small" id="verTag"></span></div>
+        <div id="settingsBox" class="kv"></div>
+        <p class="muted small">Các giá trị này đặt bằng biến môi trường của container. Sửa xong redeploy là ăn.</p>
+        <div class="row gap wrap">
+          <button class="btn" id="notifyTest">Gửi thử thông báo</button>
+          <button class="btn" id="digestPreview">Xem bản tin sáng</button>
+          <button class="btn" id="digestSend">Gửi bản tin ngay</button>
+          <span id="notifyResult" class="muted small"></span>
+        </div>
+        <pre class="code hidden" id="digestBox" style="margin-top:12px;white-space:pre-wrap"></pre>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Lệnh tạo user trên router</h2></div>
+        <p class="muted small">Dán vào Terminal của từng router (đổi mật khẩu cho trùng ROUTER_PASS). Quyền <b>test</b> để router chạy được lệnh ping thiết bị. Nếu router đang có app khác dùng API thì giữ IP cũ trong <code>address=</code>.</p>
+        <pre class="code" id="rosSnippet"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- chi tiết router -->
+<div id="drawer" class="drawer hidden" aria-hidden="true">
+  <div class="drawer-bg" data-close></div>
+  <aside class="drawer-body">
+    <div class="drawer-head">
+      <div class="grow">
+        <div class="d-title" id="dTitle"></div>
+        <div class="muted small" id="dSub"></div>
+      </div>
+      <div class="row gap wrap">
+        <div class="menu-wrap">
+          <button class="btn small" id="dMaint">Bảo trì ▾</button>
+          <div class="menu hidden" id="maintMenu"></div>
+        </div>
+        <button class="btn small" id="dPoll">Đọc lại</button>
+        <button class="btn small" id="dEdit">Sửa</button>
+        <button class="btn ghost small" data-close>✕</button>
+      </div>
+    </div>
+    <div id="dBody" class="drawer-content"></div>
+  </aside>
+</div>
+
+<!-- form router -->
+<div id="modal" class="modal hidden">
+  <div class="drawer-bg" data-mclose></div>
+  <form class="modal-box" id="routerForm" autocomplete="off">
+    <h2 id="mTitle">Thêm router</h2>
+    <div class="form-grid">
+      <label>Tên hiển thị *<input name="name" required placeholder="vd: moc-q9"></label>
+      <label>Khách hàng<select name="customer_id" id="fCustomer"></select></label>
+      <label class="span2">Địa chỉ (IP hoặc tên miền) *<input name="host" required placeholder="10.11.12.101"></label>
+      <label>Địa điểm<input name="site" placeholder="vd: Quận 9"></label>
+      <label>Cổng API<input name="port" type="number" value="8728"></label>
+      <label>User<input name="username" id="fUser" placeholder=""></label>
+      <label>Mật khẩu<input name="password" type="password" id="fPass" placeholder=""></label>
+      <label class="span2">Cổng WAN<input name="wan_iface" placeholder="để trống = tự dò theo route mặc định"></label>
+      <label class="span2">Ghi chú<textarea name="notes" rows="2" placeholder="vd: modem FPT, liên hệ anh A"></textarea></label>
+      <label class="check"><input type="checkbox" name="use_ssl"> Dùng API-SSL (8729)</label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Đang giám sát</label>
+      <label class="check"><input type="checkbox" name="alerts" checked> Gửi cảnh báo</label>
+    </div>
+    <div class="test-line" id="testResult"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="mDelete">Xoá</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="mTest">Thử kết nối</button>
+      <button type="button" class="btn ghost" data-mclose>Huỷ</button>
+      <button type="submit" class="btn primary">Lưu</button>
+    </div>
+  </form>
+</div>
+
+<!-- form khách hàng -->
+<div id="custModal" class="modal hidden">
+  <div class="drawer-bg" data-cclose></div>
+  <form class="modal-box" id="custForm" autocomplete="off">
+    <h2 id="cTitle">Thêm khách hàng</h2>
+    <div class="form-grid">
+      <label class="span2">Tên khách *<input name="name" required placeholder="vd: Cà phê Mộc"></label>
+      <label>Người liên hệ<input name="contact" placeholder="vd: Chị Lan"></label>
+      <label>Số điện thoại<input name="phone" placeholder="0909 xxx xxx"></label>
+      <label class="span2">Chat ID nhóm Telegram riêng<input name="tg_chat" placeholder="để trống = chỉ gửi kênh chung. vd -1001234567890"></label>
+      <label class="span2">Ghi chú<textarea name="notes" rows="2"></textarea></label>
+    </div>
+    <p class="muted small">Cảnh báo của router thuộc khách này gửi vào kênh chung, và gửi thêm vào nhóm riêng nếu có Chat ID. Thêm bot vào nhóm trước rồi bấm Gửi thử.</p>
+    <div class="test-line" id="cResult"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="cDelete">Xoá</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn hidden" id="cTest">Gửi thử</button>
+      <button type="button" class="btn ghost" data-cclose>Huỷ</button>
+      <button type="submit" class="btn primary">Lưu</button>
+    </div>
+  </form>
+</div>
+
+<!-- form thiết bị -->
+<div id="tModal" class="modal hidden">
+  <div class="drawer-bg" data-tclose></div>
+  <form class="modal-box" id="tForm" autocomplete="off">
+    <h2 id="tTitle">Thêm thiết bị cần ping</h2>
+    <div class="seg wide" id="tKind">
+      <button type="button" data-k="device" class="on">Thiết bị trong mạng</button>
+      <button type="button" data-k="wan">Đường Internet (WAN)</button>
+    </div>
+    <div class="form-grid" style="margin-top:12px">
+      <label>Tên *<input name="name" required placeholder="vd: Cam cổng"></label>
+      <label>Địa chỉ ping *<input name="address" placeholder="192.168.1.21"></label>
+      <label>Interface<input name="interface" placeholder="để trống = theo route"></label>
+      <label>Routing table<input name="routing_table" placeholder="để trống = main"></label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Đang theo dõi</label>
+      <label class="check"><input type="checkbox" name="alerts" checked> Gửi cảnh báo</label>
+    </div>
+    <p class="muted small" id="tHint"></p>
+    <div class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="tDelete">Xoá</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-tclose>Huỷ</button>
+      <button type="submit" class="btn primary">Lưu</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

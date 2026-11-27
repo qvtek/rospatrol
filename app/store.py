@@ -1,0 +1,306 @@
+"""Lưu trữ SQLite: khách hàng, router, thiết bị cần ping, mẫu số liệu, nhật ký."""
+import os
+import sqlite3
+import threading
+import time
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    contact TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    tg_chat TEXT DEFAULT '',
+    created REAL
+);
+CREATE TABLE IF NOT EXISTS routers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER DEFAULT 8728,
+    use_ssl INTEGER DEFAULT 0,
+    username TEXT DEFAULT '',
+    password TEXT DEFAULT '',
+    wan_iface TEXT DEFAULT '',
+    site TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    enabled INTEGER DEFAULT 1,
+    alerts INTEGER DEFAULT 1,
+    created REAL
+);
+CREATE TABLE IF NOT EXISTS targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    router_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    kind TEXT DEFAULT 'device',
+    interface TEXT DEFAULT '',
+    routing_table TEXT DEFAULT '',
+    enabled INTEGER DEFAULT 1,
+    alerts INTEGER DEFAULT 1,
+    created REAL
+);
+CREATE INDEX IF NOT EXISTS idx_targets ON targets(router_id);
+CREATE TABLE IF NOT EXISTS samples (
+    router_id INTEGER, ts REAL, online INTEGER, cpu REAL, mem_pct REAL, temp REAL,
+    rx_bps REAL, tx_bps REAL, latency_ms REAL
+);
+CREATE INDEX IF NOT EXISTS idx_samples ON samples(router_id, ts);
+CREATE TABLE IF NOT EXISTS target_samples (
+    target_id INTEGER, ts REAL, ok INTEGER, rtt REAL, loss REAL
+);
+CREATE INDEX IF NOT EXISTS idx_tsamples ON target_samples(target_id, ts);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL, router_id INTEGER, level TEXT, kind TEXT, message TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events ON events(ts);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+# cột thêm sau v0.1: (bảng, cột, kiểu)
+MIGRATIONS = [
+    ("routers", "customer_id", "INTEGER"),
+    ("routers", "maint_until", "REAL DEFAULT 0"),
+    ("events", "target_id", "INTEGER"),
+]
+
+ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
+                 "site", "notes", "enabled", "alerts", "customer_id"]
+CUSTOMER_FIELDS = ["name", "contact", "phone", "notes", "tg_chat"]
+TARGET_FIELDS = ["router_id", "name", "address", "kind", "interface", "routing_table", "enabled", "alerts"]
+
+
+class _Rows:
+    def __init__(self, rows, lastrowid):
+        self.rows = rows
+        self.lastrowid = lastrowid
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class Store:
+    def __init__(self, path, box):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.box = box
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.Lock()
+        with self.lock:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.executescript(SCHEMA)
+            for table, col, typ in MIGRATIONS:
+                cols = [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]
+                if col not in cols:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            # mã hoá mật khẩu còn để dạng chữ thường (DB từ v0.1)
+            for r in self.db.execute("SELECT id, password FROM routers").fetchall():
+                if r["password"] and not r["password"].startswith("enc1:"):
+                    self.db.execute("UPDATE routers SET password=? WHERE id=?",
+                                    (box.encrypt(r["password"]), r["id"]))
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
+            self.db.commit()
+
+    def _q(self, sql, args=(), commit=False):
+        # Lấy hết kết quả ngay trong lúc giữ khoá: kết nối SQLite dùng chung cho nhiều luồng,
+        # nếu fetch sau khi nhả khoá thì luồng khác chen vào làm kết quả rỗng/sai.
+        with self.lock:
+            cur = self.db.execute(sql, args)
+            rows = cur.fetchall() if cur.description else []
+            if commit:
+                self.db.commit()
+            return _Rows(rows, cur.lastrowid)
+
+    def _insert(self, table, fields, data):
+        cols = [f for f in fields if f in data]
+        cur = self._q(
+            f"INSERT INTO {table} ({','.join(cols)}, created) VALUES ({','.join('?' * len(cols))}, ?)",
+            [data[c] for c in cols] + [time.time()], commit=True)
+        return cur.lastrowid
+
+    def _update(self, table, fields, rid, data):
+        cols = [f for f in fields if f in data]
+        if cols:
+            self._q(f"UPDATE {table} SET {', '.join(c + '=?' for c in cols)} WHERE id=?",
+                    [data[c] for c in cols] + [rid], commit=True)
+
+    # ---------- khách hàng ----------
+    def customers(self):
+        return [dict(r) for r in self._q(
+            """SELECT c.*, (SELECT COUNT(*) FROM routers r WHERE r.customer_id=c.id) AS router_count
+               FROM customers c ORDER BY c.name COLLATE NOCASE""").fetchall()]
+
+    def customer(self, cid):
+        r = self._q("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_customer(self, data):
+        return self._insert("customers", CUSTOMER_FIELDS, data)
+
+    def update_customer(self, cid, data):
+        self._update("customers", CUSTOMER_FIELDS, cid, data)
+
+    def delete_customer(self, cid):
+        with self.lock:
+            self.db.execute("UPDATE routers SET customer_id=NULL WHERE customer_id=?", (cid,))
+            self.db.execute("DELETE FROM customers WHERE id=?", (cid,))
+            self.db.commit()
+
+    # ---------- router ----------
+    def _router_out(self, row):
+        r = dict(row)
+        try:
+            r["password"] = self.box.decrypt(r.get("password") or "")
+        except ValueError:
+            r["password"] = ""
+            r["password_error"] = True
+        return r
+
+    def routers(self, only_enabled=False):
+        sql = "SELECT * FROM routers" + (" WHERE enabled=1" if only_enabled else "")
+        return [self._router_out(r) for r in self._q(sql + " ORDER BY name COLLATE NOCASE").fetchall()]
+
+    def router(self, rid):
+        r = self._q("SELECT * FROM routers WHERE id=?", (rid,)).fetchone()
+        return self._router_out(r) if r else None
+
+    def add_router(self, data):
+        data = dict(data)
+        if "password" in data:
+            data["password"] = self.box.encrypt(data["password"])
+        return self._insert("routers", ROUTER_FIELDS, data)
+
+    def update_router(self, rid, data):
+        data = dict(data)
+        if "password" in data:
+            data["password"] = self.box.encrypt(data["password"])
+        self._update("routers", ROUTER_FIELDS, rid, data)
+
+    def set_maintenance(self, router_ids, until):
+        with self.lock:
+            self.db.executemany("UPDATE routers SET maint_until=? WHERE id=?", [(until, i) for i in router_ids])
+            self.db.commit()
+
+    def delete_router(self, rid):
+        with self.lock:
+            tids = [r[0] for r in self.db.execute("SELECT id FROM targets WHERE router_id=?", (rid,))]
+            self.db.executemany("DELETE FROM target_samples WHERE target_id=?", [(t,) for t in tids])
+            self.db.execute("DELETE FROM targets WHERE router_id=?", (rid,))
+            self.db.execute("DELETE FROM routers WHERE id=?", (rid,))
+            self.db.execute("DELETE FROM samples WHERE router_id=?", (rid,))
+            self.db.execute("DELETE FROM events WHERE router_id=?", (rid,))
+            self.db.commit()
+
+    # ---------- thiết bị cần ping ----------
+    def targets(self, router_id=None, only_enabled=False):
+        sql, args = "SELECT * FROM targets WHERE 1=1", []
+        if router_id is not None:
+            sql += " AND router_id=?"
+            args.append(router_id)
+        if only_enabled:
+            sql += " AND enabled=1"
+        return [dict(r) for r in self._q(sql + " ORDER BY kind DESC, name COLLATE NOCASE", args).fetchall()]
+
+    def target(self, tid):
+        r = self._q("SELECT * FROM targets WHERE id=?", (tid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_target(self, data):
+        return self._insert("targets", TARGET_FIELDS, data)
+
+    def update_target(self, tid, data):
+        self._update("targets", TARGET_FIELDS, tid, data)
+
+    def delete_target(self, tid):
+        with self.lock:
+            self.db.execute("DELETE FROM target_samples WHERE target_id=?", (tid,))
+            self.db.execute("DELETE FROM targets WHERE id=?", (tid,))
+            self.db.commit()
+
+    def add_target_samples(self, rows):
+        with self.lock:
+            self.db.executemany("INSERT INTO target_samples VALUES (?,?,?,?,?)", rows)
+            self.db.commit()
+
+    def target_history(self, tid, hours, points=200):
+        since = time.time() - hours * 3600
+        bucket = max(30, int(hours * 3600 / points))
+        rows = self._q(
+            """SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(ok) AS ok, AVG(rtt) AS rtt, AVG(loss) AS loss
+               FROM target_samples WHERE target_id=? AND ts>=? GROUP BY t ORDER BY t""",
+            (bucket, bucket, tid, since)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---------- mẫu số liệu ----------
+    def add_sample(self, rid, st):
+        mem_pct = None
+        if st.get("mem_total") and st.get("mem_used") is not None:
+            mem_pct = st["mem_used"] * 100 / st["mem_total"]
+        self._q("INSERT INTO samples VALUES (?,?,?,?,?,?,?,?,?)",
+                (rid, st["ts"], 1 if st["ok"] else 0, st.get("cpu"), mem_pct, st.get("temp"),
+                 st.get("rx_bps"), st.get("tx_bps"), st.get("latency_ms")), commit=True)
+
+    def history(self, rid, hours, points=300):
+        since = time.time() - hours * 3600
+        bucket = max(30, int(hours * 3600 / points))
+        rows = self._q(
+            """SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(online) AS online, AVG(cpu) AS cpu,
+                      AVG(mem_pct) AS mem, MAX(temp) AS temp, AVG(rx_bps) AS rx, AVG(tx_bps) AS tx,
+                      AVG(latency_ms) AS lat
+               FROM samples WHERE router_id=? AND ts>=? GROUP BY t ORDER BY t""",
+            (bucket, bucket, rid, since)).fetchall()
+        return [dict(r) for r in rows]
+
+    def uptime_pct(self, hours=24):
+        since = time.time() - hours * 3600
+        rows = self._q("SELECT router_id, AVG(online)*100 AS pct FROM samples WHERE ts>=? GROUP BY router_id",
+                       (since,)).fetchall()
+        return {r["router_id"]: r["pct"] for r in rows}
+
+    def downtime(self, since):
+        """Số lần đọc lỗi và tổng số lần đọc của từng router từ mốc since."""
+        rows = self._q("""SELECT router_id, SUM(1-online) AS bad, COUNT(*) AS n
+                          FROM samples WHERE ts>=? GROUP BY router_id""", (since,)).fetchall()
+        return {r["router_id"]: (r["bad"] or 0, r["n"]) for r in rows}
+
+    # ---------- nhật ký ----------
+    def add_event(self, rid, level, kind, message, ts=None, target_id=None):
+        self._q("INSERT INTO events (ts, router_id, level, kind, message, target_id) VALUES (?,?,?,?,?,?)",
+                (ts or time.time(), rid, level, kind, message, target_id), commit=True)
+
+    def events(self, limit=200, rid=None, since=None, customer_id=None):
+        sql = """SELECT e.*, r.name AS router_name, r.customer_id FROM events e
+                 LEFT JOIN routers r ON r.id=e.router_id WHERE 1=1"""
+        args = []
+        if rid:
+            sql += " AND e.router_id=?"
+            args.append(rid)
+        if customer_id:
+            sql += " AND r.customer_id=?"
+            args.append(customer_id)
+        if since:
+            sql += " AND e.ts>=?"
+            args.append(since)
+        sql += " ORDER BY e.ts DESC LIMIT ?"
+        args.append(limit)
+        return [dict(r) for r in self._q(sql, args).fetchall()]
+
+    def meta(self, key, default=None):
+        r = self._q("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else default
+
+    def set_meta(self, key, value):
+        self._q("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, str(value)), commit=True)
+
+    def cleanup(self, sample_days, event_days=90):
+        now = time.time()
+        with self.lock:
+            self.db.execute("DELETE FROM samples WHERE ts<?", (now - sample_days * 86400,))
+            self.db.execute("DELETE FROM target_samples WHERE ts<?", (now - sample_days * 86400,))
+            self.db.execute("DELETE FROM events WHERE ts<?", (now - event_days * 86400,))
+            self.db.commit()

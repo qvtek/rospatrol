@@ -1,0 +1,141 @@
+# RosPatrol
+
+Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, dành cho người lắp đặt và quản lý mạng cho nhiều khách. Không cần Grafana hay Prometheus, không cài script lên router: app đọc router qua API bằng một user chỉ đọc.
+
+*English summary at the bottom.*
+
+## Tính năng
+
+- Trang tổng quan chia theo **khách hàng**: router nào đang chạy, rớt, chập chờn.
+- Mỗi router: CPU, RAM, nhiệt độ, uptime, băng thông WAN, IP công cộng, DDNS, số máy DHCP, client Wi-Fi, trạng thái từng cổng, biểu đồ 1 giờ đến 14 ngày.
+- **Ping thiết bị sau router** (camera, đầu ghi, AP…) và **từng đường WAN**. Router tự ping, không cần script.
+- Đọc mục **Netwatch** đã cấu hình sẵn trên router.
+- **Cảnh báo** qua Telegram và/hoặc Gotify khi:
+  - router mất kết nối hoặc có lại
+  - router tự khởi động lại
+  - CPU hoặc nhiệt độ cao
+  - WAN rớt
+  - thiết bị không phản hồi
+  - firmware bo mạch cũ hơn RouterOS
+- Mỗi khách có thể có **nhóm Telegram riêng**.
+- **Chế độ bảo trì**: tạm tắt cảnh báo khi đang sửa ở chỗ khách. Hết giờ mà router vẫn rớt thì nhắn bù.
+- **Bản tin sáng**: tổng hợp sự cố 24 giờ qua.
+- Giao diện tiếng Việt, xem tốt trên điện thoại, có nền tối.
+- Một container duy nhất, chỉ dùng thư viện chuẩn của Python, dữ liệu trong một file SQLite. Chạy được trên amd64, arm64, armv7.
+
+## Cài đặt
+
+### 1. Chạy container
+
+Tạo một thư mục, đặt file `compose.yaml` của repo này vào, rồi tạo file `.env` cạnh nó:
+
+```env
+ROSPATROL_PASSWORD=mat-khau-vao-web
+ROUTER_USER=rospatrol
+ROUTER_PASS=mat-khau-user-api-tren-router
+# chọn một hoặc cả hai kênh thông báo
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+GOTIFY_URL=
+GOTIFY_TOKEN=
+```
+
+Chạy:
+
+```bash
+docker compose up -d
+```
+
+Mở `http://IP-máy-chủ:8080`.
+
+Muốn xem thử giao diện với router giả trước:
+
+```bash
+docker run --rm -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest
+```
+
+### 2. Chuẩn bị từng router
+
+Trên mỗi router (WinBox → New Terminal), tạo user chỉ đọc, chỉ cho máy chạy RosPatrol đăng nhập. Thay `IP_MAY_CHU` và mật khẩu:
+
+```
+/user group add name=monitor policy=api,read,test
+/user add name=rospatrol group=monitor password=MAT_KHAU address=IP_MAY_CHU/32
+```
+
+- Quyền `test` để router chạy được lệnh ping thiết bị.
+- API (cổng 8728) phải bật và máy chủ phải tới được cổng đó. Xem bằng `/ip service print where name=api`:
+  - Cột address trống nghĩa là mọi IP đều gọi được.
+  - Có IP trong cột address thì thêm IP máy chủ vào, giữ nguyên IP cũ:
+    `/ip service set api address=IP_CU,IP_MAY_CHU/32`
+- Router có firewall chặn chain input thì thêm rule cho phép **đặt trên** các rule drop:
+
+```
+/ip firewall filter add chain=input protocol=tcp dst-port=8728 src-address=IP_MAY_CHU action=accept comment="RosPatrol" place-before=0
+```
+
+Kiểm tra từ máy chủ: `nc -zv -w 3 IP_ROUTER 8728`. Báo `succeeded` là được.
+
+### 3. Thêm router trên web
+
+Bấm **+ Thêm router**, nhập tên và IP của router. Để trống User/Mật khẩu thì app dùng `ROUTER_USER` / `ROUTER_PASS`. Bấm **Thử kết nối** trước khi lưu.
+
+Router ở mạng khác (nhà khách, chi nhánh) cần một đường cho máy chủ tới được, ví dụ tunnel WireGuard về router trung tâm. Bản sau sẽ có phần tự sinh lệnh cho việc này.
+
+## Thiết bị và đường WAN
+
+Mở router → **Thiết bị & đường WAN** → **+ Thêm**:
+
+- **Thiết bị trong mạng:** nhập IP camera, đầu ghi, AP… **Để trống Interface** để router tự tìm đường.
+- **Đường Internet:** để địa chỉ 8.8.8.8.
+  - Line PPPoE: điền Interface (`pppoe-out1`, `pppoe-out2`).
+  - Line ether/DHCP trong dual-WAN: điền Routing table của line đó.
+
+Mỗi chu kỳ router ping 3 gói. Mất hết 3 gói trong 2 lần liên tiếp thì báo. Mỗi thiết bị mất khoảng 1 giây (thiết bị rớt khoảng 3 giây). Router có nhiều thiết bị thì tăng `POLL_INTERVAL`.
+
+## Thông báo
+
+- **Telegram:**
+  1. Tạo bot bằng @BotFather để lấy token.
+  2. Nhắn cho bot một tin.
+  3. Mở `https://api.telegram.org/bot<TOKEN>/getUpdates` để lấy `chat.id`.
+  4. Muốn gửi vào nhóm riêng của khách: thêm bot vào nhóm, lấy Chat ID của nhóm (số âm), điền vào khách đó.
+- **Gotify:** tạo **Application** trong Gotify rồi lấy token của nó. Không dùng token của Client.
+
+Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin sáng.
+
+## Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `ROSPATROL_PASSWORD` | trống | mật khẩu vào web; trống thì không hỏi (chỉ nên dùng trong LAN) |
+| `ROUTER_USER` / `ROUTER_PASS` | | user API dùng chung cho mọi router |
+| `POLL_INTERVAL` | 30 | giây giữa 2 lần đọc |
+| `DOWN_AFTER` | 2 | số lần đọc lỗi liên tiếp mới báo mất kết nối |
+| `CPU_ALERT` | 90 | ngưỡng CPU %, phải vượt 3 lần liên tiếp |
+| `TEMP_ALERT` | 75 | ngưỡng nhiệt độ °C |
+| `RETENTION_DAYS` | 14 | số ngày giữ lịch sử |
+| `DIGEST_TIME` | 08:00 | giờ gửi bản tin sáng; trống thì tắt |
+| `TZ` | Asia/Ho_Chi_Minh | múi giờ |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | | kênh Telegram chung |
+| `GOTIFY_URL` / `GOTIFY_TOKEN` | | kênh Gotify |
+| `ROSPATROL_SECRET` | trống | chuỗi bí mật dùng làm khoá mã hoá, thay cho file `secret.key` |
+| `ROSPATROL_DEMO` | | đặt `1` để chạy với router giả |
+
+## Dữ liệu và bảo mật
+
+- Dữ liệu nằm trong thư mục `/data` của container: `rospatrol.db` và `secret.key`. **Sao lưu cả hai.** Mật khẩu router được mã hoá bằng `secret.key`, mất file này thì phải nhập lại mật khẩu từng router.
+- User trên router chỉ có quyền `api,read,test`. Lộ mật khẩu cũng không sửa được cấu hình router.
+- Đặt mật khẩu vào web, và nên để app sau reverse proxy có HTTPS nếu mở ra ngoài LAN. Sai mật khẩu 5 lần thì app khoá đăng nhập 5 phút.
+
+## Giấy phép
+
+[AGPL-3.0](LICENSE). Dùng, sửa, chạy thoải mái. Ai sửa code rồi cho người khác dùng qua mạng thì phải công khai mã nguồn phần đã sửa.
+
+---
+
+## English summary
+
+RosPatrol is a self-hosted web app that monitors a fleet of MikroTik RouterOS devices through the RouterOS API, with no agent or script on the routers. It shows resources, WAN traffic, interfaces, DHCP and Wi-Fi clients, pings devices and WAN lines from each router, groups routers by customer, and sends alerts to Telegram or Gotify (down/up, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware), with maintenance windows and a daily digest. Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI is currently in Vietnamese.
+
+Quick start: `docker run -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest`

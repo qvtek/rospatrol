@@ -1,0 +1,783 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const S = {
+  routers: [], customers: [], info: {}, filter: "all", search: "", cust: "", open: null, range: 24, tab: "routers",
+  editing: null, editingCust: null, editingTarget: null, skew: 0,
+};
+const now = () => Date.now() / 1000 + S.skew;
+
+// ---------------- định dạng ----------------
+function fmtBps(v) {
+  if (v == null) return "–";
+  const u = ["bps", "Kbps", "Mbps", "Gbps"];
+  let i = 0;
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return (v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+}
+function fmtBytes(v) {
+  if (v == null) return "–";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+}
+function fmtDur(s) {
+  if (s == null) return "–";
+  s = Math.max(0, Math.floor(s));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d) return `${d} ngày ${h} giờ`;
+  if (h) return `${h} giờ ${m} phút`;
+  if (m) return `${m} phút`;
+  return `${s} giây`;
+}
+function fmtAgo(ts) {
+  if (!ts) return "chưa";
+  const s = now() - ts;
+  if (s < 60) return "vừa xong";
+  return fmtDur(s) + " trước";
+}
+const p2 = (n) => String(n).padStart(2, "0");
+function fmtTime(ts, withDate = true) {
+  const d = new Date(ts * 1000);
+  const t = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  return withDate ? `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${t}` : t;
+}
+const pct = (a, b) => (a != null && b ? (a * 100) / b : null);
+const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
+const inMaint = (r) => (r.maint_until || 0) > now();
+const custName = (id) => S.customers.find((c) => c.id === id)?.name;
+
+// ---------------- API ----------------
+async function api(method, url, body) {
+  const headers = { "X-RosPatrol": "1" };
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, credentials: "same-origin" });
+  if (r.status === 401 && url !== "/api/login") { showLogin(); throw new Error("cần đăng nhập"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `lỗi ${r.status}`);
+  return data;
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add("hidden"), 2600);
+}
+
+// ---------------- trạng thái ----------------
+function problems(r) {
+  const st = r.state || {};
+  const out = [];
+  if (st.status === "down") out.push("down");
+  if (st.status === "warn") out.push("flap");
+  if (st.cpu_alerted) out.push("cpu");
+  if (st.temp_alerted) out.push("temp");
+  if (st.wan_ok === false) out.push("wan");
+  if (r.targets_down) out.push("target");
+  return out;
+}
+function statusInfo(r) {
+  const st = r.state || {};
+  switch (st.status) {
+    case "online": return { cls: "online", text: "Đang chạy" };
+    case "down": return { cls: "down", text: "Mất kết nối · " + fmtDur(now() - (st.down_since || st.last_try)) };
+    case "warn": return { cls: "warn", text: "Chập chờn" };
+    case "disabled": return { cls: "disabled", text: "Tạm tắt" };
+    default: return { cls: "unknown", text: "Đang chờ" };
+  }
+}
+const ORDER = { down: 0, warn: 1, online: 2, unknown: 3, disabled: 4 };
+function sortRouters(list) {
+  return [...list].sort((a, b) => {
+    const pa = problems(a).length ? 0 : 1, pb = problems(b).length ? 0 : 1;
+    return (ORDER[a.state?.status] ?? 5) - (ORDER[b.state?.status] ?? 5) || pa - pb || a.name.localeCompare(b.name, "vi");
+  });
+}
+
+// ---------------- tổng quan ----------------
+function renderSummary() {
+  const rs = S.routers.filter((r) => r.enabled);
+  const on = rs.filter((r) => r.state?.status === "online").length;
+  const down = rs.filter((r) => r.state?.status === "down").length;
+  const warn = rs.filter((r) => problems(r).length && r.state?.status !== "down").length;
+  const tDown = rs.reduce((a, r) => a + (r.state?.status === "online" ? r.targets_down || 0 : 0), 0);
+  $("#summary").innerHTML = `
+    <div class="stat" data-f="all"><div class="v">${rs.length}</div><div class="l">Router đang giám sát</div></div>
+    <div class="stat ok" data-f="all"><div class="v">${on}</div><div class="l">Đang chạy</div></div>
+    <div class="stat ${down ? "bad" : ""}" data-f="bad"><div class="v">${down}</div><div class="l">Mất kết nối</div></div>
+    <div class="stat ${warn ? "warn" : ""}" data-f="bad"><div class="v">${warn}</div><div class="l">Cảnh báo${tDown ? ` · ${tDown} thiết bị rớt` : ""}</div></div>`;
+}
+
+function meter(label, value, max, unit, hi, crit) {
+  const p = value == null ? 0 : Math.min(100, (value * 100) / max);
+  const cls = value == null ? "" : value >= crit ? "crit" : value >= hi ? "hi" : "";
+  return `<div class="m"><div class="ml">${label}</div>
+    <div class="mv">${value == null ? "–" : Math.round(value) + unit}</div>
+    <div class="bar"><i class="${cls}" style="width:${p}%"></i></div></div>`;
+}
+
+function cardHTML(r, showCust) {
+  const st = r.state || {};
+  const d = st.data || {};
+  const si = statusInfo(r);
+  const memP = pct(d.mem_used, d.mem_total);
+  const stale = st.status === "down" ? " stale" : "";
+  const sub = [showCust ? custName(r.customer_id) : null, r.site, d.model].filter(Boolean).join(" · ") || r.host;
+  const tempHi = S.info.temp_alert || 75;
+  const up24 = r.uptime_24h == null ? "–" : r.uptime_24h.toFixed(r.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const badges = [];
+  if (inMaint(r)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>`);
+  if (!r.alerts) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
+  if (r.targets_total) {
+    const unk = st.status !== "online";
+    const ok = r.targets_total - (r.targets_down || 0);
+    badges.push(`<span class="badge ${!unk && r.targets_down ? "bad" : ""}">Thiết bị ${unk ? "?" : ok}/${r.targets_total}</span>`);
+  }
+  if (d.fw_upgrade) badges.push(`<span class="badge warn">Firmware cũ</span>`);
+  if (r.password_error) badges.push(`<span class="badge bad">Lỗi giải mã mật khẩu</span>`);
+  return `<article class="card s-${si.cls}" data-id="${r.id}">
+    <div class="c-head">
+      <div class="grow"><div class="c-name">${esc(r.name)}</div><div class="c-sub">${esc(sub)}</div></div>
+      <span class="pill p-${si.cls}">${esc(si.text)}</span>
+    </div>
+    ${badges.length ? `<div class="badges">${badges.join("")}</div>` : ""}
+    ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}</div>` : ""}
+    <div class="c-metrics${stale}">
+      ${meter("CPU", d.cpu, 100, "%", 70, S.info.cpu_alert || 90)}
+      ${meter("RAM", memP, 100, "%", 80, 92)}
+      ${meter("Nhiệt độ", d.temp, 100, "°C", tempHi - 10, tempHi)}
+    </div>
+    <div class="c-traffic${stale}">
+      <span class="dn">↓ ${fmtBps(d.rx_bps)}</span><span class="up">↑ ${fmtBps(d.tx_bps)}</span>
+      ${d.wan_running === false ? `<span class="wan-bad">WAN rớt</span>` : ""}
+    </div>
+    <div class="c-foot">
+      <span>Uptime <b>${fmtDur(d.uptime_s)}</b></span>
+      <span>DHCP <b>${d.dhcp_leases ?? "–"}</b></span>
+      ${d.wifi_clients != null ? `<span>Wi-Fi <b>${d.wifi_clients}</b></span>` : ""}
+      <span>24h <b>${up24}</b></span>
+      ${d.version ? `<span>v${esc(String(d.version).replace(/\s*\(.*\)/, ""))}</span>` : ""}
+    </div>
+  </article>`;
+}
+
+function filteredRouters() {
+  const q = S.search.trim().toLowerCase();
+  let list = S.routers;
+  if (S.cust) list = list.filter((r) => String(r.customer_id || "none") === S.cust);
+  if (S.filter === "bad") list = list.filter((r) => r.enabled && problems(r).length);
+  if (q) list = list.filter((r) => [r.name, r.site, r.host, custName(r.customer_id), r.state?.data?.identity, r.state?.data?.public_ip]
+    .some((x) => String(x || "").toLowerCase().includes(q)));
+  return list;
+}
+
+function renderGroups() {
+  const list = filteredRouters();
+  const grouped = S.customers.length > 0 && !S.cust;
+  let html = "";
+  if (!grouped) {
+    html = `<div class="grid">${sortRouters(list).map((r) => cardHTML(r, !S.cust)).join("")}</div>`;
+  } else {
+    const groups = new Map();
+    for (const r of list) {
+      const k = r.customer_id || 0;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    const keys = [...groups.keys()].sort((a, b) => {
+      const ba = groups.get(a).some((r) => problems(r).length && r.enabled) ? 0 : 1;
+      const bb = groups.get(b).some((r) => problems(r).length && r.enabled) ? 0 : 1;
+      if (!a) return 1;
+      if (!b) return -1;
+      return ba - bb || (custName(a) || "").localeCompare(custName(b) || "", "vi");
+    });
+    for (const k of keys) {
+      const rs = groups.get(k);
+      const c = S.customers.find((x) => x.id === k);
+      const down = rs.filter((r) => r.state?.status === "down").length;
+      const bad = rs.filter((r) => r.enabled && problems(r).length && r.state?.status !== "down").length;
+      html += `<div class="group">
+        <div class="g-head">
+          <h3>${c ? esc(c.name) : "Chưa gán khách"}</h3>
+          <span class="muted small">${rs.length} router${c?.phone ? " · " + esc(c.contact ? c.contact + " " : "") + esc(c.phone) : ""}</span>
+          ${down ? `<span class="badge bad">${down} rớt</span>` : ""}${bad ? `<span class="badge warn">${bad} cảnh báo</span>` : ""}
+        </div>
+        <div class="grid">${sortRouters(rs).map((r) => cardHTML(r, false)).join("")}</div></div>`;
+    }
+  }
+  $("#groups").innerHTML = html;
+  $("#empty").classList.toggle("hidden", S.routers.length > 0);
+}
+
+function renderCustSelects() {
+  const opts = S.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  for (const id of ["#custFilter", "#evCust"]) {
+    const el = $(id), v = el.value;
+    el.innerHTML = `<option value="">Tất cả khách</option>${opts}${id === "#custFilter" && S.customers.length ? `<option value="none">Chưa gán khách</option>` : ""}`;
+    el.value = v;
+  }
+  $("#custFilter").classList.toggle("hidden", !S.customers.length);
+}
+
+async function loadOverview() {
+  try {
+    const d = await api("GET", "/api/overview");
+    S.routers = d.routers;
+    S.customers = d.customers;
+    S.skew = d.now - Date.now() / 1000;
+    renderCustSelects();
+    renderSummary();
+    renderGroups();
+    if (S.tab === "customers") renderCustomers();
+  } catch (e) { console.warn(e); }
+}
+
+// ---------------- khách hàng ----------------
+function renderCustomers() {
+  $("#custEmpty").classList.toggle("hidden", S.customers.length > 0);
+  $("#custList").innerHTML = S.customers.map((c) => {
+    const rs = S.routers.filter((r) => r.customer_id === c.id && r.enabled);
+    const on = rs.filter((r) => r.state?.status === "online").length;
+    const down = rs.filter((r) => r.state?.status === "down").length;
+    const maint = rs.some(inMaint);
+    return `<article class="cust" data-id="${c.id}">
+      <div class="c-head"><div class="grow"><div class="c-name">${esc(c.name)}</div>
+        <div class="c-sub">${esc([c.contact, c.phone].filter(Boolean).join(" · ") || "Chưa có liên hệ")}</div></div>
+        ${down ? `<span class="pill p-down">${down} rớt</span>` : rs.length ? `<span class="pill p-online">${on}/${rs.length} chạy</span>` : ""}
+      </div>
+      <div class="badges">
+        <span class="badge">${c.router_count} router</span>
+        ${c.tg_chat ? `<span class="badge">Nhóm Telegram riêng</span>` : ""}
+        ${maint ? `<span class="badge maint">Đang bảo trì</span>` : ""}
+      </div>
+      ${c.notes ? `<div class="muted small notes" style="margin-top:6px">${esc(c.notes)}</div>` : ""}
+      <div class="row gap wrap" style="margin-top:10px">
+        <button class="btn small" data-act="view">Xem router</button>
+        <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
+        <button class="btn small ghost" data-act="edit">Sửa</button>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+$("#custList").onclick = async (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const id = +b.closest(".cust").dataset.id;
+  const c = S.customers.find((x) => x.id === id);
+  if (b.dataset.act === "edit") openCustForm(c);
+  if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); renderGroups(); }
+  if (b.dataset.act === "maint") {
+    const on = S.routers.some((r) => r.customer_id === id && inMaint(r));
+    try {
+      const r = await api("POST", `/api/customers/${id}/maintenance`, { minutes: on ? 0 : 120 });
+      toast(on ? "Đã tắt bảo trì" : `Bảo trì ${r.routers} router tới ${fmtTime(r.maint_until, false)}`);
+      loadOverview();
+    } catch (err) { toast(err.message); }
+  }
+};
+
+function openCustForm(c) {
+  S.editingCust = c || null;
+  const f = $("#custForm");
+  f.reset();
+  $("#cTitle").textContent = c ? `Sửa ${c.name}` : "Thêm khách hàng";
+  $("#cDelete").classList.toggle("hidden", !c);
+  $("#cTest").classList.toggle("hidden", !c?.tg_chat);
+  $("#cResult").textContent = "";
+  if (c) for (const k of ["name", "contact", "phone", "tg_chat", "notes"]) f.elements[k].value = c[k] || "";
+  $("#custModal").classList.remove("hidden");
+  setTimeout(() => f.elements.name.focus(), 30);
+}
+$("#addCustBtn").onclick = () => openCustForm();
+$$("[data-cclose]").forEach((b) => b.onclick = () => $("#custModal").classList.add("hidden"));
+$("#custForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, o = {};
+  for (const k of ["name", "contact", "phone", "tg_chat", "notes"]) o[k] = f.elements[k].value.trim();
+  try {
+    if (S.editingCust) await api("PUT", `/api/customers/${S.editingCust.id}`, o);
+    else await api("POST", "/api/customers", o);
+    $("#custModal").classList.add("hidden");
+    toast("Đã lưu");
+    loadOverview();
+  } catch (err) { $("#cResult").className = "test-line bad"; $("#cResult").textContent = err.message; }
+};
+$("#cDelete").onclick = async () => {
+  const c = S.editingCust;
+  if (!c || !confirm(`Xoá khách "${c.name}"? Router của khách này vẫn giữ, chỉ bỏ gán khách.`)) return;
+  await api("DELETE", `/api/customers/${c.id}`);
+  $("#custModal").classList.add("hidden");
+  loadOverview();
+};
+$("#cTest").onclick = async () => {
+  const out = $("#cResult");
+  try {
+    const r = await api("POST", "/api/notify-test", { customer_id: S.editingCust.id });
+    out.className = "test-line ok";
+    out.textContent = Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  } catch (err) { out.className = "test-line bad"; out.textContent = err.message; }
+};
+
+// ---------------- biểu đồ ----------------
+function lineChart(el, { times, series, fmtY, yMin = 0, yMax }) {
+  const W = el.clientWidth || 600, H = el.clientHeight || 160;
+  const L = 52, R = 8, T = 8, B = 20;
+  const all = series.flatMap((s) => s.values).filter((v) => v != null);
+  let max = yMax ?? niceMax(Math.max(1, ...all) * 1.1);
+  const t0 = times[0], t1 = times[times.length - 1] || t0 + 1;
+  const x = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+  const y = (v) => T + (1 - (v - yMin) / (max - yMin)) * (H - T - B);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
+  for (let i = 0; i <= 3; i++) {
+    const v = yMin + ((max - yMin) * i) / 3, yy = y(v);
+    svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${yy + 3}" text-anchor="end">${fmtY(v)}</text>`;
+  }
+  const ticks = W < 420 ? 3 : 5;
+  for (let i = 0; i <= ticks; i++) {
+    const t = t0 + ((t1 - t0) * i) / ticks;
+    svg += `<text class="ax" x="${x(t)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}">${fmtTime(t, S.range > 24)}</text>`;
+  }
+  for (const s of series) {
+    let d = "", pen = false;
+    s.values.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      d += (pen ? "L" : "M") + x(times[i]).toFixed(1) + "," + y(v).toFixed(1);
+      pen = true;
+    });
+    if (s.fill) {
+      const pts = s.values.map((v, i) => (v == null ? null : [x(times[i]), y(v)])).filter(Boolean);
+      if (pts.length) svg += `<path d="M${pts[0][0]},${y(yMin)}L${pts.map((p) => p.join(",")).join("L")}L${pts[pts.length - 1][0]},${y(yMin)}Z" fill="${s.color}" opacity=".12"/>`;
+    }
+    svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  }
+  svg += `<line class="hair hidden" x1="0" x2="0" y1="${T}" y2="${H - B}"/></svg><div class="tip hidden"></div>`;
+  el.innerHTML = svg;
+  const hair = $(".hair", el), tip = $(".tip", el), sv = $("svg", el);
+  sv.addEventListener("mousemove", (ev) => {
+    const rect = sv.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * W;
+    let best = 0, bd = Infinity;
+    times.forEach((t, i) => { const dd = Math.abs(x(t) - px); if (dd < bd) { bd = dd; best = i; } });
+    const xx = x(times[best]);
+    hair.setAttribute("x1", xx); hair.setAttribute("x2", xx); hair.classList.remove("hidden");
+    tip.innerHTML = `<div class="muted">${fmtTime(times[best])}</div>` + series.map((s) =>
+      `<div><span style="color:${s.color}">●</span> ${s.name}: <b>${s.values[best] == null ? "–" : fmtY(s.values[best])}</b></div>`).join("");
+    tip.classList.remove("hidden");
+    tip.style.left = Math.min((xx / W) * rect.width + 10, rect.width - tip.offsetWidth) + "px";
+    tip.style.top = "4px";
+  });
+  sv.addEventListener("mouseleave", () => { hair.classList.add("hidden"); tip.classList.add("hidden"); });
+}
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return v;
+}
+
+// ---------------- chi tiết router ----------------
+async function openDrawer(id) {
+  S.open = id;
+  $("#drawer").classList.remove("hidden");
+  $("#maintMenu").classList.add("hidden");
+  $("#dBody").innerHTML = `<p class="muted">Đang tải…</p>`;
+  await refreshDrawer(true);
+}
+function closeDrawer() { S.open = null; $("#drawer").classList.add("hidden"); }
+
+function targetsHTML(r) {
+  const st = r.state || {};
+  const nw = st.data?.netwatch || [];
+  const rows = (r.targets || []).map((t) => {
+    const ts = t.state || {};
+    const s = ts.status;
+    const color = s === "online" ? "--ok" : s === "down" ? "--bad" : s === "warn" ? "--warn" : "--off";
+    const label = s === "warn" && ts.loss >= 100 ? "Không phản hồi (lần 1)"
+      : { online: "Phản hồi", down: "Không phản hồi", warn: "Mất gói", disabled: "Tạm tắt" }[s] || (st.status !== "online" ? "Không rõ" : "Đang chờ");
+    const since = ts.since && (s === "online" || s === "down") ? ` · ${fmtDur(now() - ts.since)}` : "";
+    return `<tr class="click" data-tid="${t.id}">
+      <td><span class="st-dot" style="background:var(${color})"></span>${esc(t.name)}${t.kind === "wan" ? ` <span class="badge">WAN</span>` : ""}${t.alerts ? "" : ` <span class="muted small">(tắt báo)</span>`}</td>
+      <td class="muted">${esc(t.address)}${t.interface ? " qua " + esc(t.interface) : ""}${t.routing_table ? " · " + esc(t.routing_table) : ""}</td>
+      <td class="r">${s === "online" || s === "warn" ? fmtMs(ts.rtt) : "–"}</td>
+      <td class="r">${ts.loss == null || st.status !== "online" ? "" : Math.round(ts.loss) + "%<span class=\"m-only\"> mất gói</span>"}</td>
+      <td class="${s === "down" ? "bad-t" : "muted"}">${label}${since}${s === "down" && ts.error ? " · " + esc(ts.error) : ""}</td></tr>`;
+  }).join("");
+  const nwRows = nw.map((n) => `<tr>
+      <td><span class="st-dot" style="background:var(${n.status === "up" ? "--ok" : n.status === "down" ? "--bad" : "--off"})"></span>${esc(n.comment || n.host)} <span class="badge">Netwatch</span></td>
+      <td class="muted">${esc(n.host)}</td><td></td><td></td>
+      <td class="muted">${n.status === "up" ? "Up" : n.status === "down" ? "Down" : "Không rõ"}${n.since ? " từ " + esc(n.since) : ""}</td></tr>`).join("");
+  const body = rows || nwRows
+    ? `<div class="tbl-wrap"><table><thead><tr><th>Tên</th><th>Địa chỉ</th><th class="r">Độ trễ</th><th class="r">Mất gói</th><th>Trạng thái</th></tr></thead><tbody>${rows}${nwRows}</tbody></table></div>`
+    : `<p class="muted small">Chưa có. Thêm camera, đầu ghi, AP… để router ping mỗi chu kỳ và báo khi thiết bị rớt. Thêm "Đường Internet" để kiểm tra từng line WAN. Mục <b>Netwatch</b> đã cấu hình sẵn trên router cũng tự hiện ở đây.</p>`;
+  return `<div class="panel"><div class="panel-head"><h2 class="grow">Thiết bị & đường WAN</h2>
+    <button class="btn small" id="addTarget">+ Thêm</button></div>${body}</div>`;
+}
+
+async function refreshDrawer(full) {
+  if (!S.open) return;
+  const id = S.open;
+  let r, hist;
+  try {
+    [r, hist] = await Promise.all([api("GET", `/api/routers/${id}`), api("GET", `/api/routers/${id}/history?hours=${S.range}`)]);
+  } catch (e) {
+    // lần tự làm mới bị lỗi: giữ nội dung cũ, chỉ báo lỗi khi mở lần đầu
+    if (full || !$("#dCharts")) $("#dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return;
+  }
+  if (S.open !== id) return;
+  S.openRouter = r;
+  const st = r.state || {}, d = st.data || {}, si = statusInfo(r);
+  $("#dTitle").innerHTML = `${esc(r.name)} <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(r) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>` : ""}`;
+  $("#dSub").textContent = [custName(r.customer_id), r.site, r.host + ":" + r.port, d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
+  $("#dMaint").textContent = inMaint(r) ? "Đang bảo trì ▾" : "Bảo trì ▾";
+
+  const info = [
+    ["Model", d.model], ["RouterOS", d.version], ["Firmware", d.firmware ? d.firmware + (d.fw_upgrade ? ` (nên nâng lên ${d.fw_upgrade})` : "") : null], ["Serial", d.serial],
+    ["Uptime", fmtDur(d.uptime_s)], ["CPU", d.cpu == null ? null : `${Math.round(d.cpu)}% · ${d.cpu_count || 1} nhân`],
+    ["RAM", d.mem_total ? `${fmtBytes(d.mem_used)} / ${fmtBytes(d.mem_total)}` : null],
+    ["Bộ nhớ trong", d.hdd_total ? `${fmtBytes(d.hdd_used)} / ${fmtBytes(d.hdd_total)}` : null],
+    ["Nhiệt độ", d.temp == null ? null : Math.round(d.temp) + "°C"], ["Điện áp", d.voltage == null ? null : (+d.voltage).toFixed(1) + " V"],
+    ["IP công cộng", d.public_ip], ["DDNS", d.dns_name],
+    ["WAN", d.wan_iface ? `${d.wan_iface}${d.wan_running === false ? " (rớt)" : ""}` : null],
+    ["DHCP đang cấp", d.dhcp_leases], ["Client Wi-Fi", d.wifi_clients],
+    ["Phản hồi API", d.latency_ms == null ? null : d.latency_ms + " ms"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", r.uptime_24h == null ? null : r.uptime_24h.toFixed(1) + "%"],
+  ].filter(([, v]) => v != null && v !== "");
+
+  const errBox = st.status === "down" || st.status === "warn"
+    ? `<div class="panel" style="border-color:var(--bad)"><b style="color:var(--bad)">Lỗi lần đọc cuối:</b> ${esc(st.error)}<div class="muted small">Đọc được lần cuối: ${st.last_seen ? fmtTime(st.last_seen) + " (" + fmtAgo(st.last_seen) + ")" : "chưa bao giờ"}</div></div>` : "";
+
+  const ifs = (d.interfaces || []).filter((i) => !i.disabled || i.running);
+  const ifRows = ifs.map((i) => `<tr>
+      <td><span class="st-dot" style="background:var(${i.running ? "--ok" : "--off"})"></span>${esc(i.name)}</td>
+      <td class="muted">${esc(i.comment)}</td><td class="muted">${esc(i.type)}</td>
+      <td class="r dn">${i.running ? fmtBps(i.rx_bps) : "–"}</td><td class="r up">${i.running ? fmtBps(i.tx_bps) : "–"}</td>
+      <td class="r ${i.link_downs ? "" : "muted"}">${i.link_downs}</td></tr>`).join("");
+
+  const evs = (r.events || []).slice(0, 30).map((e) => `<div class="ev ev2">
+      <span class="t">${fmtTime(e.ts)}</span><span class="msg"><i class="dot ${e.level}"></i>${esc(e.message)}</span></div>`).join("");
+
+  const rangeBtns = [[1, "1 giờ"], [6, "6 giờ"], [24, "24 giờ"], [168, "7 ngày"]].map(([h, l]) =>
+    `<button data-range="${h}" class="${S.range === h ? "on" : ""}">${l}</button>`).join("");
+
+  if (full || !$("#dCharts")) {
+    $("#dBody").innerHTML = `
+      <div id="dTop"></div>
+      <div id="dTargets"></div>
+      <div class="panel" id="dCharts">
+        <div class="chart-head"><h3>Lịch sử</h3><span class="spacer"></span><div class="seg" id="rangeSeg">${rangeBtns}</div></div>
+        <div class="chart-head"><span class="muted small">Online</span></div>
+        <div class="strip" id="cStrip"></div>
+        <div class="chart-head" style="margin-top:14px"><h3>Băng thông WAN</h3>
+          <div class="legend"><span><i style="background:var(--rx)"></i>Tải xuống</span><span><i style="background:var(--tx)"></i>Tải lên</span></div></div>
+        <div class="chart" id="cTraffic"></div>
+        <div class="chart-head" style="margin-top:14px"><h3>CPU / RAM</h3>
+          <div class="legend"><span><i style="background:var(--accent)"></i>CPU</span><span><i style="background:var(--muted)"></i>RAM</span></div></div>
+        <div class="chart short" id="cCpu"></div>
+        <div id="tempWrap"><div class="chart-head" style="margin-top:14px"><h3>Nhiệt độ</h3></div><div class="chart short" id="cTemp"></div></div>
+      </div>
+      <div class="panel"><div class="panel-head"><h2>Cổng mạng</h2><span class="muted small" id="ifCount"></span></div>
+        <div class="tbl-wrap" id="ifTable"></div></div>
+      <div class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2></div><div class="events" id="dEvents"></div></div>`;
+    $$("#rangeSeg button").forEach((b) => b.onclick = () => { S.range = +b.dataset.range; refreshDrawer(true); });
+  }
+  $("#dTop").innerHTML = `${errBox}
+      <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
+      ${r.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(r.notes)}</div></div>` : ""}`;
+  $("#dTargets").innerHTML = targetsHTML(r);
+  $("#addTarget").onclick = () => openTargetForm();
+  $$("#dTargets tr[data-tid]").forEach((tr) => tr.onclick = () => openTargetForm(r.targets.find((t) => t.id === +tr.dataset.tid)));
+  $("#ifCount").textContent = `${ifs.length} cổng`;
+  $("#ifTable").innerHTML = ifs.length
+    ? `<table><thead><tr><th>Tên</th><th>Ghi chú</th><th>Loại</th><th class="r">↓ Vào</th><th class="r">↑ Ra</th><th class="r">Lần rớt</th></tr></thead><tbody>${ifRows}</tbody></table>`
+    : `<p class="muted">Chưa có số liệu.</p>`;
+  $("#dEvents").innerHTML = evs || `<p class="muted">Chưa có sự kiện.</p>`;
+
+  const times = hist.map((h) => h.t);
+  const css = getComputedStyle(document.documentElement);
+  const c = (n) => css.getPropertyValue(n).trim();
+  $("#cStrip").innerHTML = hist.length
+    ? hist.map((h) => `<i class="${h.online == null ? "n" : h.online >= 0.999 ? "" : h.online <= 0.001 ? "b" : "p"}" title="${fmtTime(h.t)}"></i>`).join("")
+    : `<i class="n"></i>`;
+  if (hist.length > 1) {
+    lineChart($("#cTraffic"), { times, fmtY: fmtBps, series: [
+      { name: "↓", color: c("--rx"), values: hist.map((h) => h.rx), fill: true },
+      { name: "↑", color: c("--tx"), values: hist.map((h) => h.tx), fill: true }] });
+    lineChart($("#cCpu"), { times, yMax: 100, fmtY: (v) => Math.round(v) + "%", series: [
+      { name: "CPU", color: c("--accent"), values: hist.map((h) => h.cpu), fill: true },
+      { name: "RAM", color: c("--muted"), values: hist.map((h) => h.mem) }] });
+    const hasTemp = hist.some((h) => h.temp != null);
+    $("#tempWrap").classList.toggle("hidden", !hasTemp);
+    if (hasTemp) lineChart($("#cTemp"), { times, fmtY: (v) => Math.round(v) + "°", series: [
+      { name: "Nhiệt", color: c("--warn"), values: hist.map((h) => h.temp) }] });
+  } else {
+    ["#cTraffic", "#cCpu"].forEach((s) => $(s).innerHTML = `<p class="muted small">Chưa đủ số liệu, chờ vài chu kỳ đọc.</p>`);
+    $("#tempWrap").classList.add("hidden");
+  }
+}
+
+// bảo trì
+const MAINT_OPTS = [[30, "30 phút"], [60, "1 giờ"], [120, "2 giờ"], [240, "4 giờ"], ["morning", "Tới 8 giờ sáng mai"]];
+$("#dMaint").onclick = (e) => {
+  e.stopPropagation();
+  const m = $("#maintMenu");
+  const on = S.openRouter && inMaint(S.openRouter);
+  m.innerHTML = MAINT_OPTS.map(([v, l]) => `<button data-m="${v}">${l}</button>`).join("") + (on ? `<button data-m="0" class="danger">Tắt bảo trì</button>` : "");
+  m.classList.toggle("hidden");
+};
+$("#maintMenu").onclick = async (e) => {
+  const b = e.target.closest("button[data-m]");
+  if (!b) return;
+  let minutes = b.dataset.m;
+  if (minutes === "morning") {
+    const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(8, 0, 0, 0);
+    minutes = (t.getTime() - Date.now()) / 60000;
+  }
+  $("#maintMenu").classList.add("hidden");
+  try {
+    await api("POST", `/api/routers/${S.open}/maintenance`, { minutes: +minutes });
+    toast(+minutes ? "Đã bật bảo trì, tạm không gửi cảnh báo" : "Đã tắt bảo trì");
+    refreshDrawer(); loadOverview();
+  } catch (err) { toast(err.message); }
+};
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu-wrap")) $("#maintMenu").classList.add("hidden"); });
+
+// ---------------- form thiết bị ----------------
+function setKind(k) {
+  $$("#tKind button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+  const f = $("#tForm");
+  f.dataset.kind = k;
+  f.elements.address.placeholder = k === "wan" ? "8.8.8.8" : "192.168.1.21";
+  f.elements.name.placeholder = k === "wan" ? "vd: WAN FPT" : "vd: Cam cổng";
+  $("#tHint").innerHTML = k === "wan"
+    ? "Router ping ra Internet qua đúng đường này. Line PPPoE: điền <b>Interface</b> = pppoe-out1, pppoe-out2… Line ether/DHCP trong mô hình dual-WAN: điền <b>Routing table</b> của line đó (vd to_WAN2), vì ping theo interface ether ra IP ngoài sẽ không chạy."
+    : "Thiết bị trong LAN: <b>để trống Interface và Routing table</b>, router tự tìm đường. Điền interface (vd ether3) sẽ làm ping hỏng nếu IP nằm trên VLAN/bridge. Router ping 3 gói mỗi chu kỳ, mất hết 2 lần liên tiếp thì báo. User API cần quyền <b>test</b>.";
+}
+$("#tKind").onclick = (e) => { const b = e.target.closest("button"); if (b) setKind(b.dataset.k); };
+function openTargetForm(t) {
+  S.editingTarget = t || null;
+  const f = $("#tForm");
+  f.reset();
+  $("#tTitle").textContent = t ? `Sửa ${t.name}` : "Thêm thiết bị cần ping";
+  $("#tDelete").classList.toggle("hidden", !t);
+  setKind(t?.kind || "device");
+  if (t) {
+    for (const k of ["name", "address", "interface", "routing_table"]) f.elements[k].value = t[k] || "";
+    for (const k of ["enabled", "alerts"]) f.elements[k].checked = !!t[k];
+  }
+  $("#tModal").classList.remove("hidden");
+  setTimeout(() => f.elements.name.focus(), 30);
+}
+$$("[data-tclose]").forEach((b) => b.onclick = () => $("#tModal").classList.add("hidden"));
+$("#tForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const o = { kind: f.dataset.kind };
+  for (const k of ["name", "address", "interface", "routing_table"]) o[k] = f.elements[k].value.trim();
+  for (const k of ["enabled", "alerts"]) o[k] = f.elements[k].checked;
+  try {
+    if (S.editingTarget) await api("PUT", `/api/targets/${S.editingTarget.id}`, o);
+    else await api("POST", `/api/routers/${S.open}/targets`, o);
+    $("#tModal").classList.add("hidden");
+    toast("Đã lưu, kết quả ping có sau một chu kỳ đọc");
+    refreshDrawer(); setTimeout(() => { refreshDrawer(); loadOverview(); }, 4000);
+  } catch (err) { toast(err.message); }
+};
+$("#tDelete").onclick = async () => {
+  const t = S.editingTarget;
+  if (!t || !confirm(`Xoá "${t.name}" cùng lịch sử ping?`)) return;
+  await api("DELETE", `/api/targets/${t.id}`);
+  $("#tModal").classList.add("hidden");
+  refreshDrawer(); loadOverview();
+};
+
+// ---------------- form router ----------------
+function openForm(r) {
+  S.editing = r || null;
+  const f = $("#routerForm");
+  f.reset();
+  $("#mTitle").textContent = r ? `Sửa ${r.name}` : "Thêm router";
+  $("#mDelete").classList.toggle("hidden", !r);
+  $("#testResult").textContent = "";
+  $("#testResult").className = "test-line";
+  $("#fCustomer").innerHTML = `<option value="">— Không gán —</option>` + S.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  const du = S.info.default_user;
+  $("#fUser").placeholder = du ? `để trống = ${du}` : "vd: rospatrol";
+  $("#fPass").placeholder = r?.has_password ? "để trống = giữ mật khẩu cũ" : (du ? "để trống = mật khẩu mặc định" : "");
+  if (r) {
+    for (const k of ["name", "site", "host", "port", "username", "wan_iface", "notes"]) f.elements[k].value = r[k] ?? "";
+    for (const k of ["use_ssl", "enabled", "alerts"]) f.elements[k].checked = !!r[k];
+    f.elements.customer_id.value = r.customer_id || "";
+  } else if (S.cust && S.cust !== "none") {
+    f.elements.customer_id.value = S.cust;
+  }
+  $("#modal").classList.remove("hidden");
+  setTimeout(() => f.elements.name.focus(), 30);
+}
+function formData() {
+  const f = $("#routerForm");
+  const o = {};
+  for (const k of ["name", "site", "host", "port", "username", "password", "wan_iface", "notes", "customer_id"]) o[k] = f.elements[k].value.trim();
+  for (const k of ["use_ssl", "enabled", "alerts"]) o[k] = f.elements[k].checked;
+  return o;
+}
+function closeForm() { $("#modal").classList.add("hidden"); }
+
+// ---------------- nhật ký & cài đặt ----------------
+async function loadEvents() {
+  const c = $("#evCust").value;
+  const evs = await api("GET", `/api/events?limit=300${c ? "&customer=" + c : ""}`);
+  $("#eventList").innerHTML = evs.length ? evs.map((e) => `<div class="ev">
+      <span class="t">${fmtTime(e.ts)}</span><span class="r">${esc(e.router_name || "(đã xoá)")}</span>
+      <span class="msg"><i class="dot ${e.level}"></i>${esc(e.message)}</span></div>`).join("")
+    : `<p class="muted">Chưa có sự kiện nào.</p>`;
+}
+$("#evCust").onchange = loadEvents;
+
+function renderSettings() {
+  const i = S.info;
+  $("#verTag").textContent = `${i.app} ${i.version}`;
+  const rows = [
+    ["Chu kỳ đọc", i.poll_interval + " giây", "POLL_INTERVAL"],
+    ["Báo mất kết nối sau", i.down_after + " lần đọc lỗi liên tiếp", "DOWN_AFTER"],
+    ["Ngưỡng CPU", i.cpu_alert + "% (3 lần liên tiếp)", "CPU_ALERT"],
+    ["Ngưỡng nhiệt độ", i.temp_alert + "°C", "TEMP_ALERT"],
+    ["Bản tin sáng", i.digest_time ? "gửi lúc " + i.digest_time : "tắt", "DIGEST_TIME"],
+    ["Giữ lịch sử", i.retention_days + " ngày", "RETENTION_DAYS"],
+    ["User mặc định", i.default_user || "(chưa đặt)", "ROUTER_USER / ROUTER_PASS"],
+    ["Kênh thông báo", i.channels?.length ? i.channels.join(", ") : "chưa cấu hình", "TELEGRAM_* / GOTIFY_*"],
+    ["Mật khẩu giao diện", i.auth ? "có" : "không (ai vào được web là xem được)", "ROSPATROL_PASSWORD"],
+  ];
+  $("#settingsBox").innerHTML = rows.map(([k, v, env]) =>
+    `<div class="k">${k}</div><div class="v">${esc(v)} <span class="muted small" style="font-weight:400">· ${env}</span></div>`).join("");
+  const u = i.default_user || "rospatrol";
+  $("#rosSnippet").textContent =
+`/user group add name=monitor policy=api,read,test
+/user add name=${u} group=monitor password=DOI_MAT_KHAU address=IP_MAY_CHAY_ROSPATROL/32
+/ip service set api disabled=no port=8728 address=IP_MAY_CHAY_ROSPATROL/32`;
+}
+
+// ---------------- đăng nhập ----------------
+function showLogin() {
+  $("#app").classList.add("hidden");
+  $("#login").classList.remove("hidden");
+}
+$("#loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api("POST", "/api/login", { password: e.target.password.value });
+    $("#login").classList.add("hidden");
+    start();
+  } catch (err) { $("#loginErr").textContent = err.message; }
+};
+
+// ---------------- sự kiện giao diện ----------------
+function setTab(t) {
+  S.tab = t;
+  $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
+  if (t === "events") loadEvents();
+  if (t === "settings") renderSettings();
+  if (t === "customers") renderCustomers();
+}
+$$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+$("#search").oninput = (e) => { S.search = e.target.value; renderGroups(); };
+$("#custFilter").onchange = (e) => { S.cust = e.target.value; renderGroups(); };
+function setFilter(f) {
+  S.filter = f;
+  $$("#filter button").forEach((b) => b.classList.toggle("on", b.dataset.f === f));
+  renderGroups();
+}
+$("#filter").onclick = (e) => { const b = e.target.closest("button"); if (b) setFilter(b.dataset.f); };
+$("#summary").onclick = (e) => { const s = e.target.closest(".stat"); if (s) setFilter(s.dataset.f); };
+$("#groups").onclick = (e) => { const c = e.target.closest(".card"); if (c) openDrawer(+c.dataset.id); };
+$("#addBtn").onclick = () => openForm();
+$$("[data-close]").forEach((b) => b.onclick = closeDrawer);
+$$("[data-mclose]").forEach((b) => b.onclick = closeForm);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const open = ["#tModal", "#custModal", "#modal"].find((s) => !$(s).classList.contains("hidden"));
+  if (open) $(open).classList.add("hidden"); else closeDrawer();
+});
+$("#dPoll").onclick = async (e) => {
+  e.target.disabled = true;
+  try { await api("POST", `/api/routers/${S.open}/poll`); await refreshDrawer(); loadOverview(); toast("Đã đọc lại"); }
+  catch (err) { toast(err.message); }
+  e.target.disabled = false;
+};
+$("#dEdit").onclick = () => openForm(S.routers.find((r) => r.id === S.open));
+$("#mTest").onclick = async (e) => {
+  const out = $("#testResult");
+  e.target.disabled = true;
+  out.className = "test-line"; out.textContent = "Đang thử…";
+  try {
+    const r = await api("POST", "/api/test", { ...formData(), id: S.editing?.id });
+    if (r.ok) { out.className = "test-line ok"; out.textContent = `✓ Kết nối được: ${r.identity} · ${r.model} · RouterOS ${r.version}${r.ms ? " · " + r.ms + " ms" : ""}`; }
+    else { out.className = "test-line bad"; out.textContent = "✗ " + r.error; }
+  } catch (err) { out.className = "test-line bad"; out.textContent = "✗ " + err.message; }
+  e.target.disabled = false;
+};
+$("#routerForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const data = formData();
+  try {
+    if (S.editing) await api("PUT", `/api/routers/${S.editing.id}`, data);
+    else await api("POST", "/api/routers", data);
+    closeForm();
+    toast(S.editing ? "Đã lưu" : "Đã thêm router, đang đọc số liệu…");
+    setTimeout(loadOverview, 300);
+    setTimeout(() => { loadOverview(); if (S.open) refreshDrawer(); }, 2500);
+  } catch (err) { $("#testResult").className = "test-line bad"; $("#testResult").textContent = err.message; }
+};
+$("#mDelete").onclick = async () => {
+  const r = S.editing;
+  if (!r || !confirm(`Xoá router "${r.name}" cùng toàn bộ lịch sử?`)) return;
+  try { await api("DELETE", `/api/routers/${r.id}`); closeForm(); closeDrawer(); loadOverview(); toast("Đã xoá"); }
+  catch (err) { toast(err.message); }
+};
+async function settingsAction(btn, fn) {
+  btn.disabled = true;
+  try { await fn(); } catch (err) { $("#notifyResult").textContent = err.message; }
+  btn.disabled = false;
+}
+$("#notifyTest").onclick = (e) => settingsAction(e.target, async () => {
+  const r = await api("POST", "/api/notify-test");
+  $("#notifyResult").textContent = Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(" · ");
+});
+$("#digestPreview").onclick = (e) => settingsAction(e.target, async () => {
+  const r = await api("GET", "/api/digest");
+  $("#digestBox").textContent = r.title + "\n\n" + r.body;
+  $("#digestBox").classList.remove("hidden");
+});
+$("#digestSend").onclick = (e) => settingsAction(e.target, async () => {
+  const r = await api("POST", "/api/digest");
+  $("#digestBox").textContent = r.title + "\n\n" + r.body;
+  $("#digestBox").classList.remove("hidden");
+  $("#notifyResult").textContent = "Đã gửi: " + Object.entries(r.sent || {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
+});
+$("#logoutBtn").onclick = async () => { await api("POST", "/api/logout"); location.reload(); };
+
+// ---------------- khởi động ----------------
+let timer;
+async function start() {
+  try { S.info = await api("GET", "/api/info"); } catch { return; }
+  $$(".app-name").forEach((el) => el.textContent = S.info.app);
+  document.title = S.info.app;
+  $("#app").classList.remove("hidden");
+  $("#demoTag").classList.toggle("hidden", !S.info.demo);
+  $("#logoutBtn").classList.toggle("hidden", !S.info.auth);
+  await loadOverview();
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (document.hidden) return;
+    loadOverview();
+    const modalOpen = ["#tModal", "#custModal", "#modal"].some((s) => !$(s).classList.contains("hidden"));
+    if (S.open && !modalOpen) refreshDrawer();
+    if (S.tab === "events") loadEvents();
+  }, 10000);
+}
+start();

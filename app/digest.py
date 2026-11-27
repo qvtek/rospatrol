@@ -1,0 +1,110 @@
+"""Bản tin tổng hợp gửi mỗi sáng."""
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+from alerts import fmt_duration
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
+
+
+def local_tz(name):
+    if ZoneInfo:
+        try:
+            return ZoneInfo(name)
+        except Exception:  # noqa: BLE001 - không có tzdata
+            pass
+    return timezone(timedelta(hours=7), "UTC+7")
+
+
+def build_digest(store, monitor, poll_interval, tz):
+    now = time.time()
+    since = now - 86400
+    routers = [r for r in store.routers() if r["enabled"]]
+    customers = {c["id"]: c["name"] for c in store.customers()}
+    down_lines, target_lines = [], []
+    online = 0
+    for r in routers:
+        st = monitor.get(r["id"])
+        who = r["name"] + (f" · {customers[r['customer_id']]}" if r.get("customer_id") in customers else "")
+        if st.get("status") == "online":
+            online += 1
+        elif st.get("status") == "down":
+            down_lines.append(f"• {who}: mất từ {fmt_duration(now - st.get('down_since', now))} trước")
+        for t in store.targets(r["id"], only_enabled=True):
+            ts = monitor.target_state(t["id"])
+            if ts.get("status") == "down" and st.get("status") == "online":
+                target_lines.append(f"• {t['name']} ({t['address']}) · {r['name']}")
+
+    dt = store.downtime(since)
+    evs = store.events(1000, since=since)
+    by_router = {}
+    for e in evs:
+        if e["router_id"] is None:
+            continue
+        by_router.setdefault(e["router_id"], []).append(e)
+    hist_lines = []
+    for r in routers:
+        bad, _n = dt.get(r["id"], (0, 0))
+        es = by_router.get(r["id"], [])
+        downs = sum(1 for e in es if e["kind"] == "down")
+        reboots = sum(1 for e in es if e["kind"] == "reboot") + sum(
+            1 for e in es if e["kind"] == "up" and "khởi động lại" in e["message"])
+        tdowns = sum(1 for e in es if e["kind"] == "target" and e["level"] == "down")
+        parts = []
+        if downs:
+            parts.append(f"rớt {downs} lần, tổng khoảng {fmt_duration(bad * poll_interval)}")
+        elif bad:
+            parts.append(f"chập chờn, đọc lỗi khoảng {fmt_duration(bad * poll_interval)}")
+        if reboots:
+            parts.append(f"khởi động lại {reboots} lần")
+        if tdowns:
+            parts.append(f"{tdowns} lần thiết bị mất phản hồi")
+        if any(e["kind"] == "cpu" and e["level"] == "warn" for e in es):
+            parts.append("CPU cao")
+        if any(e["kind"] == "temp" and e["level"] == "warn" for e in es):
+            parts.append("nóng")
+        if parts:
+            hist_lines.append(f"• {r['name']}: " + ", ".join(parts))
+
+    day = datetime.now(tz).strftime("%d/%m")
+    lines = [f"Đang chạy {online}/{len(routers)} router."]
+    if down_lines:
+        lines += ["", "Đang mất kết nối:", *down_lines]
+    if target_lines:
+        lines += ["", "Thiết bị không phản hồi:", *target_lines]
+    lines += ["", "24 giờ qua:"]
+    lines += hist_lines or ["• Không có sự cố."]
+    return f"📋 Bản tin sáng {day}", "\n".join(lines)
+
+
+class DigestScheduler:
+    def __init__(self, store, monitor, notifier, poll_interval, at="08:00", tz_name="Asia/Ho_Chi_Minh"):
+        self.store, self.monitor, self.notifier = store, monitor, notifier
+        self.poll_interval = poll_interval
+        self.at = (at or "").strip()
+        self.tz = local_tz(tz_name)
+
+    def start(self):
+        if self.at:
+            threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            try:
+                now = datetime.now(self.tz)
+                today = now.strftime("%Y-%m-%d")
+                if now.strftime("%H:%M") >= self.at and self.store.meta("digest_sent") != today:
+                    # chỉ gửi trong vòng 2 giờ sau giờ hẹn (tránh gửi lúc khởi động buổi chiều)
+                    hh, mm = map(int, self.at.split(":"))
+                    target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                    if (now - target).total_seconds() < 7200 and self.notifier.channels:
+                        title, body = build_digest(self.store, self.monitor, self.poll_interval, self.tz)
+                        self.notifier.send(title, body, 4)
+                    self.store.set_meta("digest_sent", today)
+            except Exception as e:  # noqa: BLE001
+                print(f"[digest] {e}", flush=True)
+            time.sleep(30)
