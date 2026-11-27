@@ -1,6 +1,7 @@
 """RosPatrol - giám sát router MikroTik (RouterOS). Chạy: python main.py"""
 import hashlib
 import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -123,6 +124,28 @@ def public_target(t, router_state=None):
     return out
 
 
+def _wg_subnet():
+    try:
+        return ipaddress.ip_network(json.loads(store.meta("wg_settings") or "{}").get("subnet")
+                                    or wireguard.DEFAULT_SETTINGS["subnet"])
+    except ValueError:
+        return None
+
+
+def conn_via(r):
+    """Router đang nối bằng gì, để hiện nhãn trên thẻ. Tính cả router thêm tay
+    (IP nằm trong dải đường hầm WireGuard, hoặc có tick API-SSL)."""
+    if r.get("conn_type") == "wireguard":
+        return "wireguard"
+    net = _wg_subnet()
+    try:
+        if net and ipaddress.ip_address(r.get("host") or "") in net:
+            return "wireguard"
+    except ValueError:
+        pass
+    return "ssl" if r.get("use_ssl") else ""
+
+
 def public_router(r, with_state=True, uptime=None, detail=False):
     out = {k: r.get(k) for k in ROUTER_FIELDS if k != "password"}
     out["id"] = r["id"]
@@ -130,6 +153,7 @@ def public_router(r, with_state=True, uptime=None, detail=False):
     out["password_error"] = bool(r.get("password_error"))
     out["maint_until"] = r.get("maint_until") or 0
     out["conn_type"] = r.get("conn_type") or "direct"
+    out["via"] = conn_via(r)
     if with_state:
         st = monitor.get(r["id"])
         if not r.get("enabled"):

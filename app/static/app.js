@@ -137,8 +137,8 @@ function cardHTML(r, showCust) {
     const ok = r.targets_total - (r.targets_down || 0);
     badges.push(`<span class="badge ${!unk && r.targets_down ? "bad" : ""}">Thiết bị ${unk ? "?" : ok}/${r.targets_total}</span>`);
   }
-  if (r.conn_type === "wireguard") badges.push(`<span class="badge">WireGuard</span>`);
-  if (r.conn_type === "ssl") badges.push(`<span class="badge">API-SSL</span>`);
+  if (r.via === "wireguard") badges.push(`<span class="badge">WireGuard</span>`);
+  if (r.via === "ssl") badges.push(`<span class="badge">API-SSL</span>`);
   if (d.fw_upgrade) badges.push(`<span class="badge warn">Firmware cũ</span>`);
   if (r.password_error) badges.push(`<span class="badge bad">Lỗi giải mã mật khẩu</span>`);
   return `<article class="card s-${si.cls}" data-id="${r.id}">
