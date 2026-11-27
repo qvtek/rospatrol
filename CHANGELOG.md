@@ -4,6 +4,7 @@
 
 - **Nhóm khách xếp nối tiếp theo hàng ngang.** Mỗi khách chiếm đúng số cột bằng số router của mình, nên mấy khách chỉ có 1 router nằm chung một hàng, không còn để trống nửa màn hình. Khách nhiều router hơn số cột thì chiếm cả hàng. Thẻ router vẫn thẳng cột giữa các khách.
 - Sửa lỗi router RouterOS v6 không hiện băng thông WAN (↓↑ ra "–", biểu đồ trống): v6 ghi `reachable via  ether1` với 2 dấu cách nên app không tách được tên cổng. Cũng sửa cho WAN PPPoE trên v6.
+- Lệnh WireGuard cho router ở xa đặt cổng nghe riêng (40000–59999) thay vì để mặc định 13231, để không đụng đường hầm WireGuard có sẵn của khách.
 
 ## 0.2.4 (27/11/2026)
 

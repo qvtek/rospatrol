@@ -156,6 +156,12 @@ def _q(s):
     return re.sub(r'["\\$\r\n;{}\[\]]', "", s).strip()[:60]
 
 
+def remote_listen_port(tunnel_ip):
+    """Cổng nghe riêng cho đường hầm RosPatrol trên router ở xa, để không đụng cổng
+    13231 mặc định mà đường hầm WireGuard có sẵn của khách thường dùng."""
+    return 40000 + int(ipaddress.ip_address(tunnel_ip)) % 20000
+
+
 def remote_script(s, router_name, tunnel_ip, priv_key, api_user, api_pass):
     """Lệnh dán vào router ở xa. Dán lại nhiều lần vẫn được (đã có thì sửa)."""
     net = ipaddress.ip_network(s["subnet"])
@@ -165,7 +171,7 @@ def remote_script(s, router_name, tunnel_ip, priv_key, api_user, api_pass):
     return f"""# RosPatrol - dan vao Terminal cua router "{name}"
 {{
 :if ([:len [/interface wireguard find name="{wg}"]] = 0) do={{
-  /interface wireguard add name="{wg}" private-key="{priv_key}" comment="RosPatrol"
+  /interface wireguard add name="{wg}" listen-port={remote_listen_port(tunnel_ip)} private-key="{priv_key}" comment="RosPatrol"
 }} else={{
   /interface wireguard set [find name="{wg}"] private-key="{priv_key}"
 }}
