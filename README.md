@@ -80,7 +80,29 @@ Kiểm tra từ máy chủ: `nc -zv -w 3 IP_ROUTER 8728`. Báo `succeeded` là �
 
 Bấm **+ Thêm router**, nhập tên và IP của router. Để trống User/Mật khẩu thì app dùng `ROUTER_USER` / `ROUTER_PASS`. Bấm **Thử kết nối** trước khi lưu.
 
-Router ở mạng khác (nhà khách, chi nhánh) cần một đường cho máy chủ tới được, ví dụ tunnel WireGuard về router trung tâm. Bản sau sẽ có phần tự sinh lệnh cho việc này.
+Router ở mạng khác (nhà khách, chi nhánh) thì dùng phần **Router ở xa (WireGuard)** bên dưới.
+
+## Router ở xa qua WireGuard
+
+Router nằm sau modem nhà mạng, IP động, không mở cổng được. Cách làm là cho nó tự quay về một **router trung tâm**, là router MikroTik có WireGuard server và đi được tới máy chạy RosPatrol. RosPatrol đi ngược qua đường hầm đó để đọc router.
+
+1. Tab **Cài đặt** → **Đường hầm WireGuard**, điền một lần:
+   - public key của interface WireGuard trên router trung tâm (`/interface wireguard print`)
+   - IP công cộng hoặc DDNS của router trung tâm
+   - dải đường hầm, mặc định `10.11.12.0/24`
+   - IP máy chạy RosPatrol
+2. **+ Thêm router** → chọn **Router ở xa (WireGuard)**, nhập tên và khách → **Tạo lệnh**. App tự làm mấy việc sau:
+   - chọn IP đường hầm còn trống
+   - tạo cặp khoá WireGuard cho router đó
+   - tạo user API chỉ đọc với mật khẩu riêng
+   - đưa ra 2 đoạn lệnh
+3. Dán đoạn 1 vào Terminal của router ở xa, đoạn 2 vào Terminal của router trung tâm. Bấm **Kiểm tra kết nối**.
+
+Lệnh viết để dán lại nhiều lần cũng không sao: thứ gì đã có thì sửa, chưa có thì tạo. Danh sách IP được phép gọi API trên router (nếu đã có) được giữ nguyên, chỉ thêm IP máy giám sát. Rule firewall được đặt trên cùng để không nằm sau rule drop.
+
+Khoá riêng của router chỉ hiện một lần, app không lưu. Lỡ mất thì mở router → **Lệnh WireGuard** để tạo khoá mới, rồi dán lại cả 2 đoạn.
+
+Router trung tâm không được NAT (masquerade) gói tin đi vào đường hầm. Router ở xa phải thấy đúng IP máy chạy RosPatrol thì user API mới cho đăng nhập.
 
 ## Thiết bị và đường WAN
 

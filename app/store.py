@@ -64,10 +64,12 @@ MIGRATIONS = [
     ("routers", "customer_id", "INTEGER"),
     ("routers", "maint_until", "REAL DEFAULT 0"),
     ("events", "target_id", "INTEGER"),
+    ("routers", "conn_type", "TEXT DEFAULT 'direct'"),
+    ("routers", "wg_pubkey", "TEXT DEFAULT ''"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
-                 "site", "notes", "enabled", "alerts", "customer_id"]
+                 "site", "notes", "enabled", "alerts", "customer_id", "conn_type", "wg_pubkey"]
 CUSTOMER_FIELDS = ["name", "contact", "phone", "notes", "tg_chat"]
 TARGET_FIELDS = ["router_id", "name", "address", "kind", "interface", "routing_table", "enabled", "alerts"]
 

@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.2.4 (27/11/2026)
+
+- **Thêm router ở xa qua WireGuard bằng 2 đoạn lệnh.** App tự chọn IP đường hầm còn trống, tự tạo cặp khoá WireGuard (X25519 viết bằng Python thuần, đã kiểm tra theo test vector RFC 7748), tạo user API chỉ đọc với mật khẩu riêng cho từng router, rồi ráp sẵn lệnh cho router ở xa và router trung tâm. Lệnh dán lại nhiều lần vẫn được. Mục cài đặt mới: **Đường hầm WireGuard** trong tab Cài đặt.
+- Trang router có nút **Lệnh WireGuard** để tạo lại khoá khi cần.
+- Hiện tên model dễ đọc (vd `hAP ac^2`) thay cho mã bo mạch (`RBD52G-5HacD2HnD`).
+- Nút Copy chạy được cả khi mở app bằng `http://IP` (không https).
+
 ## 0.2.3 (27/11/2026)
 
 - **Đổi tên thành RosPatrol** (tên cũ MikMon dễ nhầm với Mikhmon). Bản cài cũ vẫn chạy: biến `MIKMON_*` vẫn được nhận, file `mikmon.db` tự đổi thành `rospatrol.db`. Đăng nhập lại một lần vì cookie đổi tên.

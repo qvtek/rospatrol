@@ -329,6 +329,13 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
   .drawer-head > .row { margin-left: 0; }
 }
 
+/* ---------- 0.2.4: WireGuard ---------- */
+.modal-box.wide-box { width: min(860px, 100%); }
+.step { margin-top: 14px; }
+.step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13.5px; }
+.step-head .btn { margin-left: auto; }
+.step .code { max-height: 260px; overflow: auto; font-size: 12px; }
+
 /* ---------- 0.2.3: điện thoại ---------- */
 @media (max-width: 760px) {
   .tabs { overflow-x: auto; scrollbar-width: none; }

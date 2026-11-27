@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import collector
+import wireguard
 from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest
 from routeros import RouterOS, RouterOSError
@@ -21,7 +22,7 @@ from secretbox import SecretBox
 from store import CUSTOMER_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 
 CFG = dict(os.environ)
 
@@ -127,6 +128,7 @@ def public_router(r, with_state=True, uptime=None, detail=False):
     out["has_password"] = bool(r.get("password"))
     out["password_error"] = bool(r.get("password_error"))
     out["maint_until"] = r.get("maint_until") or 0
+    out["conn_type"] = r.get("conn_type") or "direct"
     if with_state:
         st = monitor.get(r["id"])
         if not r.get("enabled"):
@@ -160,6 +162,8 @@ def clean_router_input(body, partial=False):
                 v = int(v) if v not in (None, "", 0, "0") else None
             elif f in ("use_ssl", "enabled", "alerts"):
                 v = _bool(v)
+            elif f in ("conn_type", "wg_pubkey"):
+                continue  # chỉ app tự đặt, không nhận từ form
             else:
                 v = str(v or "").strip()
             data[f] = v
@@ -355,6 +359,9 @@ class Handler(BaseHTTPRequestHandler):
                 sent = notifier.send(title, body, 4, wait=True)
             return self._send(200, {"title": title, "body": body, "sent": sent})
 
+        if p.startswith("/api/wg/"):
+            return self.wg_api(method, p)
+
         # ---------- khách hàng ----------
         if p == "/api/customers":
             if method == "GET":
@@ -454,6 +461,77 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.target_history(tid, hours))
 
         return self._send(404, {"error": "không tìm thấy"})
+
+    # ---------- WireGuard ----------
+    def _wg_settings(self):
+        raw = store.meta("wg_settings")
+        s = dict(wireguard.DEFAULT_SETTINGS)
+        if raw:
+            s.update(json.loads(raw))
+        return s
+
+    def _used_hosts(self, exclude_id=None):
+        return [r["host"] for r in store.routers() if r["id"] != exclude_id]
+
+    def _wg_scripts(self, r, s):
+        priv, pub = wireguard.generate_keypair()
+        api_user = r.get("username") or DEFAULTS["user"] or "rospatrol"
+        api_pass = r.get("password") or wireguard.random_password()
+        store.update_router(r["id"], {"wg_pubkey": pub, "password": api_pass, "username": api_user,
+                                      "conn_type": "wireguard"})
+        return {
+            "router": public_router(store.router(r["id"])),
+            "tunnel_ip": r["host"],
+            "remote_script": wireguard.remote_script(s, r["name"], r["host"], priv, api_user, api_pass),
+            "hub_script": wireguard.hub_script(s, r["id"], r["name"], r["host"], pub),
+        }
+
+    def wg_api(self, method, p):
+        s = self._wg_settings()
+        if p == "/api/wg/settings" and method == "GET":
+            return self._send(200, {"settings": s, "missing": wireguard.missing_settings(s),
+                                    "next_ip": self._safe_next_ip(s)})
+        if p == "/api/wg/settings" and method == "PUT":
+            s = wireguard.clean_settings(self._json())
+            store.set_meta("wg_settings", json.dumps(s))
+            return self._send(200, {"settings": s, "missing": wireguard.missing_settings(s),
+                                    "next_ip": self._safe_next_ip(s)})
+        if p == "/api/wg/routers" and method == "POST":
+            miss = wireguard.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa cài đặt đường hầm WireGuard: thiếu " + ", ".join(miss)
+                                 + ". Vào tab Cài đặt để điền.")
+            body = self._json()
+            data = clean_router_input({k: body.get(k) for k in ("name", "site", "notes", "customer_id", "wan_iface",
+                                                                "enabled", "alerts") if k in body} | {"host": "0.0.0.0"})
+            ip = (body.get("tunnel_ip") or "").strip()
+            ip = wireguard.check_tunnel_ip(s, ip, self._used_hosts()) if ip else \
+                wireguard.next_free_ip(s, self._used_hosts())
+            data.update({"host": ip, "port": 8728, "username": DEFAULTS["user"] or "rospatrol",
+                         "password": wireguard.random_password(), "conn_type": "wireguard"})
+            rid = store.add_router(data)
+            r = store.router(rid)
+            store.add_event(rid, "info", "added", f"Thêm router {r['name']} qua WireGuard, IP đường hầm {ip}")
+            return self._send(201, self._wg_scripts(r, s))
+        m = re.match(r"^/api/wg/routers/(\d+)$", p)
+        if m and method == "POST":
+            r = store.router(int(m.group(1)))
+            if not r:
+                return self._send(404, {"error": "không có router này"})
+            miss = wireguard.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa cài đặt đường hầm WireGuard: thiếu " + ", ".join(miss))
+            wireguard.check_tunnel_ip(s, r["host"], self._used_hosts(exclude_id=r["id"]))
+            collector.forget(r["id"])
+            store.add_event(r["id"], "info", "wg", "Tạo lại khoá và lệnh WireGuard")
+            return self._send(200, self._wg_scripts(r, s))
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def _safe_next_ip(self, s):
+        try:
+            return wireguard.next_free_ip(s, self._used_hosts())
+        except ValueError:
+            return None
 
     def _maint(self, router_ids, body):
         minutes = float(body.get("minutes") or 0)

@@ -89,6 +89,25 @@
         <pre class="code hidden" id="digestBox" style="margin-top:12px;white-space:pre-wrap"></pre>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>Đường hầm WireGuard</h2></div>
+        <p class="muted small">Dùng khi thêm router ở xa. Router đó sẽ quay về <b>router trung tâm</b> (router có WireGuard server, thường là router ở chỗ đặt máy chạy RosPatrol). Điền một lần.</p>
+        <form id="wgForm" class="form-grid" autocomplete="off">
+          <label class="span2">Public key WireGuard của router trung tâm *<input name="hub_pubkey" placeholder="xem bằng /interface wireguard print, 44 ký tự"></label>
+          <label>Địa chỉ router trung tâm (IP công cộng hoặc DDNS) *<input name="hub_endpoint" placeholder="vd xxxx.sn.mynetname.net"></label>
+          <label>Cổng WireGuard<input name="hub_port" type="number"></label>
+          <label>Tên interface WireGuard trên router trung tâm<input name="hub_interface"></label>
+          <label>Dải đường hầm<input name="subnet"></label>
+          <label>IP router trung tâm trong đường hầm<input name="hub_ip"></label>
+          <label>IP máy chạy RosPatrol *<input name="monitor_ip" placeholder="IP mà router ở xa sẽ thấy, vd 192.168.1.10"></label>
+          <label>Cấp IP cho router từ số<input name="pool_start" type="number"></label>
+          <label>Tên interface tạo trên router ở xa<input name="remote_interface"></label>
+        </form>
+        <div class="row gap wrap" style="margin-top:12px">
+          <button class="btn primary" id="wgSave">Lưu</button>
+          <span class="muted small" id="wgStatus"></span>
+        </div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>Lệnh tạo user trên router</h2></div>
         <p class="muted small">Dán vào Terminal của từng router (đổi mật khẩu cho trùng ROUTER_PASS). Quyền <b>test</b> để router chạy được lệnh ping thiết bị. Nếu router đang có app khác dùng API thì giữ IP cũ trong <code>address=</code>.</p>
         <pre class="code" id="rosSnippet"></pre>
@@ -111,6 +130,7 @@
           <button class="btn small" id="dMaint">Bảo trì ▾</button>
           <div class="menu hidden" id="maintMenu"></div>
         </div>
+        <button class="btn small hidden" id="dWg">Lệnh WireGuard</button>
         <button class="btn small" id="dPoll">Đọc lại</button>
         <button class="btn small" id="dEdit">Sửa</button>
         <button class="btn ghost small" data-close>✕</button>
@@ -125,17 +145,23 @@
   <div class="drawer-bg" data-mclose></div>
   <form class="modal-box" id="routerForm" autocomplete="off">
     <h2 id="mTitle">Thêm router</h2>
+    <div class="seg wide" id="connSeg" style="margin-bottom:12px">
+      <button type="button" data-c="direct" class="on">Trong mạng / IP trực tiếp</button>
+      <button type="button" data-c="wireguard">Router ở xa (WireGuard)</button>
+    </div>
+    <p class="muted small hidden" id="wgHint">App tự chọn IP đường hầm, tự tạo khoá và mật khẩu riêng, rồi đưa 2 đoạn lệnh để dán: một vào router này, một vào router trung tâm.</p>
     <div class="form-grid">
       <label>Tên hiển thị *<input name="name" required placeholder="vd: moc-q9"></label>
       <label>Khách hàng<select name="customer_id" id="fCustomer"></select></label>
-      <label class="span2">Địa chỉ (IP hoặc tên miền) *<input name="host" required placeholder="10.11.12.101"></label>
+      <label class="span2 c-direct">Địa chỉ (IP hoặc tên miền) *<input name="host" placeholder="10.11.12.101"></label>
+      <label class="span2 c-wg hidden">IP đường hầm<input name="tunnel_ip" id="fTunnel" placeholder=""></label>
       <label>Địa điểm<input name="site" placeholder="vd: Quận 9"></label>
-      <label>Cổng API<input name="port" type="number" value="8728"></label>
-      <label>User<input name="username" id="fUser" placeholder=""></label>
-      <label>Mật khẩu<input name="password" type="password" id="fPass" placeholder=""></label>
+      <label class="c-direct">Cổng API<input name="port" type="number" value="8728"></label>
+      <label class="c-direct">User<input name="username" id="fUser" placeholder=""></label>
+      <label class="c-direct">Mật khẩu<input name="password" type="password" id="fPass" placeholder=""></label>
       <label class="span2">Cổng WAN<input name="wan_iface" placeholder="để trống = tự dò theo route mặc định"></label>
       <label class="span2">Ghi chú<textarea name="notes" rows="2" placeholder="vd: modem FPT, liên hệ anh A"></textarea></label>
-      <label class="check"><input type="checkbox" name="use_ssl"> Dùng API-SSL (8729)</label>
+      <label class="check c-direct"><input type="checkbox" name="use_ssl"> Dùng API-SSL (8729)</label>
       <label class="check"><input type="checkbox" name="enabled" checked> Đang giám sát</label>
       <label class="check"><input type="checkbox" name="alerts" checked> Gửi cảnh báo</label>
     </div>
@@ -143,9 +169,9 @@
     <div class="modal-foot">
       <button type="button" class="btn danger ghost hidden" id="mDelete">Xoá</button>
       <span class="spacer"></span>
-      <button type="button" class="btn" id="mTest">Thử kết nối</button>
+      <button type="button" class="btn c-direct" id="mTest">Thử kết nối</button>
       <button type="button" class="btn ghost" data-mclose>Huỷ</button>
-      <button type="submit" class="btn primary">Lưu</button>
+      <button type="submit" class="btn primary" id="mSubmit">Lưu</button>
     </div>
   </form>
 </div>
@@ -199,6 +225,26 @@
       <button type="submit" class="btn primary">Lưu</button>
     </div>
   </form>
+</div>
+
+<!-- lệnh WireGuard -->
+<div id="wgModal" class="modal hidden">
+  <div class="drawer-bg" data-wclose></div>
+  <div class="modal-box wide-box">
+    <h2 id="wgTitle">Đưa router về qua WireGuard</h2>
+    <p class="muted small" id="wgInfo"></p>
+    <div class="step"><div class="step-head"><b>Bước 1.</b> Mở WinBox vào <b id="wgName"></b> → New Terminal → dán đoạn này <button type="button" class="btn small" data-copy="wgRemote">Copy</button></div>
+      <pre class="code" id="wgRemote"></pre></div>
+    <div class="step"><div class="step-head"><b>Bước 2.</b> Mở WinBox vào <b>router trung tâm</b> → New Terminal → dán đoạn này <button type="button" class="btn small" data-copy="wgHub">Copy</button></div>
+      <pre class="code" id="wgHub"></pre></div>
+    <p class="muted small">Đoạn lệnh có khoá riêng của router nên chỉ hiện một lần, app không lưu lại. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh WireGuard</b> để tạo lại (khoá cũ sẽ hết dùng được). Dán lại nhiều lần cũng không sao.</p>
+    <div class="test-line" id="wgResult"></div>
+    <div class="modal-foot">
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="wgCheck">Kiểm tra kết nối</button>
+      <button type="button" class="btn primary" data-wclose>Xong</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
