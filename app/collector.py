@@ -1,4 +1,5 @@
 """Đọc số liệu từ một router MikroTik qua API."""
+import ipaddress
 import re
 import time
 
@@ -67,12 +68,35 @@ def _wan_iface(api):
     except RouterOSError:
         return None
     for r in rows:
-        gw = r.get("immediate-gw") or r.get("gateway-status") or r.get("gateway") or ""
-        m = re.search(r"%(\S+)$", gw) or re.search(r"via (\S+)", gw)
-        if m:
-            return m.group(1)
-        if gw and not re.match(r"^[\d.]+$", gw):
-            return gw.split(",")[0]
+        for gw in (r.get("immediate-gw"), r.get("gateway-status"), r.get("gateway")):
+            name = _gw_iface(gw)
+            if name:
+                return name
+    return None
+
+
+def _is_ip(s):
+    try:
+        ipaddress.ip_address(s)
+        return True
+    except ValueError:
+        return False
+
+
+def _gw_iface(gw):
+    """Lấy tên cổng từ chuỗi gateway của route.
+    v7 immediate-gw: '1.2.3.4%ether1' hoặc 'pppoe-out1'
+    v6 gateway-status: '1.2.3.4 reachable via  ether1' (2 dấu cách) hoặc 'pppoe-out1 reachable'
+    Có thể nhiều gateway, ngăn bằng dấu phẩy: lấy cái đầu."""
+    if not gw:
+        return None
+    first = gw.split(",")[0].strip()
+    m = re.search(r"%(\S+)$", first) or re.search(r"via\s+(\S+)", first)
+    if m:
+        return m.group(1)
+    tok = first.split()[0] if first.split() else ""
+    if tok and not _is_ip(tok):
+        return tok
     return None
 
 
