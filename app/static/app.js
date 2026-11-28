@@ -4,7 +4,8 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const S = {
-  routers: [], customers: [], info: {}, filter: "all", search: "", cust: "", open: null, range: 24, tab: "routers",
+  routers: [], nas: [], customers: [], info: {}, filter: "all", search: "", cust: "", open: null, openKind: "router",
+  range: 24, tab: "routers",
   editing: null, editingCust: null, editingTarget: null, skew: 0, conn: "direct", wgRouterId: null,
 };
 const now = () => Date.now() / 1000 + S.skew;
@@ -49,6 +50,15 @@ const pct = (a, b) => (a != null && b ? (a * 100) / b : null);
 const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
 const inMaint = (r) => (r.maint_until || 0) > now();
 const custName = (id) => S.customers.find((c) => c.id === id)?.name;
+const isNas = (x) => x?._kind === "nas";
+const items = () => [...S.routers, ...S.nas];
+function fmtSize(b) {
+  if (b == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+  return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)) + " " + u[i];
+}
 
 // ---------------- API ----------------
 async function api(method, url, body) {
@@ -72,6 +82,12 @@ function toast(msg) {
 function problems(r) {
   const st = r.state || {};
   const out = [];
+  if (isNas(r)) {
+    if (st.status === "down") out.push("down");
+    if (st.status === "warn") out.push("flap");
+    if (st.status === "online") for (const f of st.flags || []) out.push(f.level);
+    return out;
+  }
   if (st.status === "down") out.push("down");
   if (st.status === "warn") out.push("flap");
   if (st.cpu_alerted) out.push("cpu");
@@ -100,13 +116,14 @@ function sortRouters(list) {
 
 // ---------------- tổng quan ----------------
 function renderSummary() {
-  const rs = S.routers.filter((r) => r.enabled);
+  const rs = items().filter((r) => r.enabled);
+  const nNas = S.nas.filter((n) => n.enabled).length;
   const on = rs.filter((r) => r.state?.status === "online").length;
   const down = rs.filter((r) => r.state?.status === "down").length;
   const warn = rs.filter((r) => problems(r).length && r.state?.status !== "down").length;
   const tDown = rs.reduce((a, r) => a + (r.state?.status === "online" ? r.targets_down || 0 : 0), 0);
   $("#summary").innerHTML = `
-    <div class="stat" data-f="all"><div class="v">${rs.length}</div><div class="l">Router đang giám sát</div></div>
+    <div class="stat" data-f="all"><div class="v">${rs.length}</div><div class="l">${nNas ? `${rs.length - nNas} router · ${nNas} NAS` : "Router đang giám sát"}</div></div>
     <div class="stat ok" data-f="all"><div class="v">${on}</div><div class="l">Đang chạy</div></div>
     <div class="stat ${down ? "bad" : ""}" data-f="bad"><div class="v">${down}</div><div class="l">Mất kết nối</div></div>
     <div class="stat ${warn ? "warn" : ""}" data-f="bad"><div class="v">${warn}</div><div class="l">Cảnh báo${tDown ? ` · ${tDown} thiết bị rớt` : ""}</div></div>`;
@@ -141,7 +158,7 @@ function cardHTML(r, showCust) {
   if (r.via === "ssl") badges.push(`<span class="badge">API-SSL</span>`);
   if (d.fw_upgrade) badges.push(`<span class="badge warn">Firmware cũ</span>`);
   if (r.password_error) badges.push(`<span class="badge bad">Lỗi giải mã mật khẩu</span>`);
-  return `<article class="card s-${si.cls}" data-id="${r.id}">
+  return `<article class="card s-${si.cls}" data-id="${r.id}" data-kind="router">
     <div class="c-head">
       <div class="grow"><div class="c-name">${esc(r.name)}</div><div class="c-sub">${esc(sub)}</div></div>
       <span class="pill p-${si.cls}">${esc(si.text)}</span>
@@ -167,12 +184,65 @@ function cardHTML(r, showCust) {
   </article>`;
 }
 
+function nasCardHTML(n, showCust) {
+  const st = n.state || {};
+  const d = st.data || {};
+  const si = statusInfo(n);
+  const memP = pct(d.mem_used, d.mem_total);
+  const stale = st.status === "down" ? " stale" : "";
+  const sub = [showCust ? custName(n.customer_id) : null, n.site, d.model || "NAS"].filter(Boolean).join(" · ");
+  const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const badges = [`<span class="badge kind">NAS</span>`];
+  if (inMaint(n)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>`);
+  if (!n.alerts) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
+  const flags = st.status === "online" ? st.flags || [] : [];
+  const raidBad = flags.filter((f) => /^(Storage Pool|Volume|Pool|RAID)/i.test(f.text) && f.level === "down").length;
+  const diskBad = flags.filter((f) => f.text.startsWith("Ổ ") || f.text.startsWith("Không thấy ổ")).length;
+  if (raidBad) badges.push(`<span class="badge bad">RAID lỗi</span>`);
+  if (diskBad) badges.push(`<span class="badge ${flags.some((f) => f.level === "down" && f.text.startsWith("Ổ")) ? "bad" : "warn"}">${diskBad} ổ cần xem</span>`);
+  if (d.upgrade) badges.push(`<span class="badge">Có bản DSM mới</span>`);
+  const disks = d.disks || [];
+  const vols = (d.volumes || []).slice(0, 2);
+  const va = S.info.vol_alert || 90;
+  const volHTML = vols.map((v) => {
+    const p = (v.used * 100) / v.total;
+    return `<div class="vol"><div class="vl"><span>${esc(v.name)}</span><span><b>${Math.round(p)}%</b> · ${fmtSize(v.used)} / ${fmtSize(v.total)}</span></div>
+      <div class="bar"><i class="${p >= va ? "crit" : p >= va - 10 ? "hi" : ""}" style="width:${Math.min(100, p)}%"></i></div></div>`;
+  }).join("");
+  const other = flags.filter((f) => !f.text.startsWith("Ổ ") && !/sắp đầy/.test(f.text));
+  return `<article class="card s-${si.cls}" data-id="${n.id}" data-kind="nas">
+    <div class="c-head">
+      <div class="grow"><div class="c-name">${esc(n.name)}</div><div class="c-sub">${esc(sub)}</div></div>
+      <span class="pill p-${si.cls}">${esc(si.text)}</span>
+    </div>
+    <div class="badges">${badges.join("")}</div>
+    ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}${!st.last_seen ? "<br>Chưa đọc được lần nào. Đã bật SNMP v2c trên NAS và đúng community chưa?" : ""}</div>` : ""}
+    ${other.length ? `<div class="c-err">${other.slice(0, 2).map((f) => esc(f.text)).join("<br>")}</div>` : ""}
+    <div class="c-metrics${stale}">
+      ${meter("CPU", d.cpu, 100, "%", 70, 90)}
+      ${meter("RAM", memP, 100, "%", 80, 92)}
+      ${meter("Nhiệt độ", d.temp, 80, "°C", (S.info.nas_temp_alert || 60) - 8, S.info.nas_temp_alert || 60)}
+    </div>
+    ${volHTML ? `<div class="vols${stale}">${volHTML}</div>` : ""}
+    <div class="c-traffic${stale}">
+      <span class="dn">↓ ${fmtBps(d.rx_bps)}</span><span class="up">↑ ${fmtBps(d.tx_bps)}</span>
+    </div>
+    <div class="c-foot">
+      <span>Uptime <b>${fmtDur(d.uptime_s)}</b></span>
+      ${disks.length ? `<span>Ổ <b>${disks.length - diskBad}/${disks.length}</b> tốt</span>` : ""}
+      <span>24h <b>${up24}</b></span>
+      ${d.os ? `<span>${esc(String(d.os).replace(/-\d+.*$/, ""))}</span>` : ""}
+    </div>
+  </article>`;
+}
+const anyCard = (x, showCust) => (isNas(x) ? nasCardHTML(x, showCust) : cardHTML(x, showCust));
+
 function filteredRouters() {
   const q = S.search.trim().toLowerCase();
-  let list = S.routers;
+  let list = items();
   if (S.cust) list = list.filter((r) => String(r.customer_id || "none") === S.cust);
   if (S.filter === "bad") list = list.filter((r) => r.enabled && problems(r).length);
-  if (q) list = list.filter((r) => [r.name, r.site, r.host, custName(r.customer_id), r.state?.data?.identity, r.state?.data?.public_ip]
+  if (q) list = list.filter((r) => [r.name, r.site, r.host, custName(r.customer_id), r.state?.data?.identity, r.state?.data?.public_ip, r.state?.data?.model, isNas(r) ? "nas" : ""]
     .some((x) => String(x || "").toLowerCase().includes(q)));
   return list;
 }
@@ -182,7 +252,7 @@ function renderGroups() {
   const grouped = S.customers.length > 0 && !S.cust;
   let html = "";
   if (!grouped) {
-    html = `<div class="grid">${sortRouters(list).map((r) => cardHTML(r, !S.cust)).join("")}</div>`;
+    html = `<div class="grid">${sortRouters(list).map((r) => anyCard(r, !S.cust)).join("")}</div>`;
   } else {
     const groups = new Map();
     for (const r of list) {
@@ -205,16 +275,20 @@ function renderGroups() {
       html += `<div class="group" data-n="${rs.length}">
         <div class="g-head">
           <h3>${c ? esc(c.name) : "Chưa gán khách"}</h3>
-          <span class="muted small">${rs.length} router${c?.phone ? " · " + esc(c.contact ? c.contact + " " : "") + esc(c.phone) : ""}</span>
+          <span class="muted small">${countLabel(rs)}${c?.phone ? " · " + esc(c.contact ? c.contact + " " : "") + esc(c.phone) : ""}</span>
           ${down ? `<span class="badge bad">${down} rớt</span>` : ""}${bad ? `<span class="badge warn">${bad} cảnh báo</span>` : ""}
         </div>
-        <div class="grid">${sortRouters(rs).map((r) => cardHTML(r, false)).join("")}</div></div>`;
+        <div class="grid">${sortRouters(rs).map((r) => anyCard(r, false)).join("")}</div></div>`;
     }
   }
   $("#groups").classList.toggle("flow", grouped);
   $("#groups").innerHTML = html;
   fitGroups();
-  $("#empty").classList.toggle("hidden", S.routers.length > 0);
+  $("#empty").classList.toggle("hidden", items().length > 0);
+}
+function countLabel(rs) {
+  const n = rs.filter(isNas).length, r = rs.length - n;
+  return [r ? `${r} router` : "", n ? `${n} NAS` : ""].filter(Boolean).join(" · ");
 }
 
 // Mỗi nhóm khách chiếm đúng số cột bằng số router của nó (tối đa cả hàng),
@@ -245,7 +319,8 @@ function renderCustSelects() {
 async function loadOverview() {
   try {
     const d = await api("GET", "/api/overview");
-    S.routers = d.routers;
+    S.routers = d.routers.map((r) => ({ ...r, _kind: "router" }));
+    S.nas = (d.nas || []).map((n) => ({ ...n, _kind: "nas" }));
     S.customers = d.customers;
     S.skew = d.now - Date.now() / 1000;
     renderCustSelects();
@@ -259,7 +334,7 @@ async function loadOverview() {
 function renderCustomers() {
   $("#custEmpty").classList.toggle("hidden", S.customers.length > 0);
   $("#custList").innerHTML = S.customers.map((c) => {
-    const rs = S.routers.filter((r) => r.customer_id === c.id && r.enabled);
+    const rs = items().filter((r) => r.customer_id === c.id && r.enabled);
     const on = rs.filter((r) => r.state?.status === "online").length;
     const down = rs.filter((r) => r.state?.status === "down").length;
     const maint = rs.some(inMaint);
@@ -269,13 +344,13 @@ function renderCustomers() {
         ${down ? `<span class="pill p-down">${down} rớt</span>` : rs.length ? `<span class="pill p-online">${on}/${rs.length} chạy</span>` : ""}
       </div>
       <div class="badges">
-        <span class="badge">${c.router_count} router</span>
+        <span class="badge">${c.router_count} router</span>${c.nas_count ? `<span class="badge">${c.nas_count} NAS</span>` : ""}
         ${c.tg_chat ? `<span class="badge">Nhóm Telegram riêng</span>` : ""}
         ${maint ? `<span class="badge maint">Đang bảo trì</span>` : ""}
       </div>
       ${c.notes ? `<div class="muted small notes" style="margin-top:6px">${esc(c.notes)}</div>` : ""}
       <div class="row gap wrap" style="margin-top:10px">
-        <button class="btn small" data-act="view">Xem router</button>
+        <button class="btn small" data-act="view">Xem thiết bị</button>
         <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
         <button class="btn small ghost" data-act="edit">Sửa</button>
       </div>
@@ -291,10 +366,10 @@ $("#custList").onclick = async (e) => {
   if (b.dataset.act === "edit") openCustForm(c);
   if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); renderGroups(); }
   if (b.dataset.act === "maint") {
-    const on = S.routers.some((r) => r.customer_id === id && inMaint(r));
+    const on = items().some((r) => r.customer_id === id && inMaint(r));
     try {
       const r = await api("POST", `/api/customers/${id}/maintenance`, { minutes: on ? 0 : 120 });
-      toast(on ? "Đã tắt bảo trì" : `Bảo trì ${r.routers} router tới ${fmtTime(r.maint_until, false)}`);
+      toast(on ? "Đã tắt bảo trì" : `Bảo trì ${r.routers} thiết bị tới ${fmtTime(r.maint_until, false)}`);
       loadOverview();
     } catch (err) { toast(err.message); }
   }
@@ -343,70 +418,117 @@ $("#cTest").onclick = async () => {
 };
 
 // ---------------- biểu đồ ----------------
-function lineChart(el, { times, series, fmtY, yMin = 0, yMax }) {
-  const W = el.clientWidth || 600, H = el.clientHeight || 160;
-  const L = 52, R = 8, T = 8, B = 20;
-  const all = series.flatMap((s) => s.values).filter((v) => v != null);
-  let max = yMax ?? niceMax(Math.max(1, ...all) * 1.1);
-  const t0 = times[0], t1 = times[times.length - 1] || t0 + 1;
-  const x = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
-  const y = (v) => T + (1 - (v - yMin) / (max - yMin)) * (H - T - B);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
-  for (let i = 0; i <= 3; i++) {
-    const v = yMin + ((max - yMin) * i) / 3, yy = y(v);
-    svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${yy + 3}" text-anchor="end">${fmtY(v)}</text>`;
-  }
-  const ticks = W < 420 ? 3 : 5;
-  for (let i = 0; i <= ticks; i++) {
-    const t = t0 + ((t1 - t0) * i) / ticks;
-    svg += `<text class="ax" x="${x(t)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}">${fmtTime(t, S.range > 24)}</text>`;
-  }
-  for (const s of series) {
-    let d = "", pen = false;
-    s.values.forEach((v, i) => {
-      if (v == null) { pen = false; return; }
-      d += (pen ? "L" : "M") + x(times[i]).toFixed(1) + "," + y(v).toFixed(1);
-      pen = true;
-    });
-    if (s.fill) {
-      const pts = s.values.map((v, i) => (v == null ? null : [x(times[i]), y(v)])).filter(Boolean);
-      if (pts.length) svg += `<path d="M${pts[0][0]},${y(yMin)}L${pts.map((p) => p.join(",")).join("L")}L${pts[pts.length - 1][0]},${y(yMin)}Z" fill="${s.color}" opacity=".12"/>`;
-    }
-    svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
-  }
-  svg += `<line class="hair hidden" x1="0" x2="0" y1="${T}" y2="${H - B}"/></svg><div class="tip hidden"></div>`;
-  el.innerHTML = svg;
-  const hair = $(".hair", el), tip = $(".tip", el), sv = $("svg", el);
-  sv.addEventListener("mousemove", (ev) => {
-    const rect = sv.getBoundingClientRect();
-    const px = ((ev.clientX - rect.left) / rect.width) * W;
-    let best = 0, bd = Infinity;
-    times.forEach((t, i) => { const dd = Math.abs(x(t) - px); if (dd < bd) { bd = dd; best = i; } });
-    const xx = x(times[best]);
-    hair.setAttribute("x1", xx); hair.setAttribute("x2", xx); hair.classList.remove("hidden");
-    tip.innerHTML = `<div class="muted">${fmtTime(times[best])}</div>` + series.map((s) =>
-      `<div><span style="color:${s.color}">●</span> ${s.name}: <b>${s.values[best] == null ? "–" : fmtY(s.values[best])}</b></div>`).join("");
-    tip.classList.remove("hidden");
-    tip.style.left = Math.min((xx / W) * rect.width + 10, rect.width - tip.offsetWidth) + "px";
-    tip.style.top = "4px";
-  });
-  sv.addEventListener("mouseleave", () => { hair.classList.add("hidden"); tip.classList.add("hidden"); });
-}
-function niceMax(v) {
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
-  return v;
+const RANGES = [[1, "1 giờ"], [6, "6 giờ"], [24, "24 giờ"], [168, "7 ngày"], [336, "14 ngày"]];
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmtPct = (v) => (v < 10 && v % 1 ? v.toFixed(1) : Math.round(v)) + "%";
+const fmtDeg = (v) => Math.round(v) + "°C";
+
+function historyPanelHTML(blocks) {
+  const ranges = RANGES.filter(([h]) => h <= (S.info.retention_days || 14) * 24)
+    .map(([h, l]) => `<button data-range="${h}" class="${S.range === h ? "on" : ""}">${l}</button>`).join("");
+  return `<div class="panel" id="dCharts">
+    <div class="panel-head"><h2 class="grow">Lịch sử</h2><div class="seg" id="rangeSeg">${ranges}</div></div>
+    <div class="cblock">
+      <div class="cb-head"><h3>Online</h3><span class="small" id="uSum"></span></div>
+      <div class="uchart" id="cUp"></div>
+      <div class="incidents small" id="uInc"></div>
+    </div>
+    ${blocks.map((b) => `<div class="cblock" id="w-${b.id}">
+      <div class="cb-head"><h3>${b.title}</h3><div class="legend" id="lg-${b.id}"></div></div>
+      <div class="chart${b.short ? " short" : ""}" id="c-${b.id}"></div>
+      ${b.note ? `<div class="muted small cb-note">${b.note}</div>` : ""}</div>`).join("")}
+  </div>`;
 }
 
-// ---------------- chi tiết router ----------------
-async function openDrawer(id) {
+/* blocks: [{id, title, series:[{key,name,color,area,down}], fmt, yMax, thresholds, short, need}] */
+function renderHistory(hist, blocks) {
+  Charts.reset();
+  const rows = hist.rows || [];
+  const bucket = hist.bucket || 60;
+  const t1 = now(), domain = [t1 - S.range * 3600, t1];
+  Charts.uptime($("#cUp"), { rows, bucket, domain, summary: $("#uSum"), incidents: $("#uInc"), fmtDur });
+  for (const b of blocks) {
+    const has = rows.some((r) => b.series.some((s) => r[s.key] != null));
+    const wrap = $("#w-" + b.id);
+    if (b.optional && !has) { wrap.classList.add("hidden"); continue; }
+    wrap.classList.remove("hidden");
+    if (!has) {
+      $("#c-" + b.id).innerHTML = `<p class="muted small chart-empty">Chưa có số liệu trong khoảng này.</p>`;
+      $("#lg-" + b.id).textContent = "";
+      continue;
+    }
+    Charts.line($("#c-" + b.id), { rows, bucket, domain, series: b.series, fmt: b.fmt, yMax: b.yMax,
+      yMinMax: b.yMinMax, autoMin: b.autoMin, thresholds: b.thresholds, legend: $("#lg-" + b.id) });
+  }
+  const traffic = blocks.find((b) => b.id === "traffic");
+  if (traffic) {
+    const st = (k) => {
+      const v = rows.map((r) => r[k]).filter((x) => x != null);
+      return v.length ? { avg: v.reduce((a, x) => a + x, 0) / v.length, max: Math.max(...v) } : null;
+    };
+    const rx = st("rx"), tx = st("tx");
+    const note = $("#w-traffic .cb-note");
+    if (note) note.textContent = rx && tx
+      ? `Trung bình ↓ ${fmtBps(rx.avg)} ↑ ${fmtBps(tx.avg)} · Cao nhất ↓ ${fmtBps(rx.max)} ↑ ${fmtBps(tx.max)}` : "";
+  }
+}
+
+function routerBlocks() {
+  return [
+    { id: "traffic", title: "Băng thông WAN", fmt: fmtBps, yMinMax: 1000, note: " ", series: [
+      { key: "rx", name: "Tải xuống", color: cssVar("--rx"), area: true },
+      { key: "tx", name: "Tải lên", color: cssVar("--tx"), area: true, down: true }] },
+    { id: "cpu", title: "CPU / RAM", fmt: fmtPct, yMax: 100, short: true,
+      thresholds: [{ v: S.info.cpu_alert || 90, label: `Ngưỡng CPU ${S.info.cpu_alert || 90}%`, cls: "bad" }], series: [
+      { key: "cpu", name: "CPU", color: cssVar("--s-cpu"), area: true },
+      { key: "mem", name: "RAM", color: cssVar("--s-mem") }] },
+    { id: "temp", title: "Nhiệt độ", fmt: fmtDeg, short: true, optional: true, autoMin: true,
+      thresholds: [{ v: S.info.temp_alert || 75, label: `Ngưỡng ${S.info.temp_alert || 75}°C`, cls: "warn" }], series: [
+      { key: "temp", name: "Nhiệt độ", color: cssVar("--s-temp") }] },
+  ];
+}
+
+function nasBlocks() {
+  const va = S.info.vol_alert || 90, nt = S.info.nas_temp_alert || 60, dt = S.info.disk_temp_alert || 55;
+  return [
+    { id: "traffic", title: "Băng thông mạng", fmt: fmtBps, yMinMax: 1000, note: " ", series: [
+      { key: "rx", name: "Vào NAS", color: cssVar("--rx"), area: true },
+      { key: "tx", name: "Ra khỏi NAS", color: cssVar("--tx"), area: true, down: true }] },
+    { id: "cpu", title: "CPU / RAM", fmt: fmtPct, yMax: 100, short: true, series: [
+      { key: "cpu", name: "CPU", color: cssVar("--s-cpu"), area: true },
+      { key: "mem", name: "RAM", color: cssVar("--s-mem") }] },
+    { id: "temp", title: "Nhiệt độ", fmt: fmtDeg, short: true, optional: true, autoMin: true,
+      thresholds: [{ v: nt, label: `Ngưỡng NAS ${nt}°C`, cls: "warn" }, { v: dt, label: `Ngưỡng ổ ${dt}°C`, cls: "warn" }], series: [
+      { key: "temp", name: "NAS", color: cssVar("--s-temp") },
+      { key: "dtemp", name: "Ổ nóng nhất", color: cssVar("--s-dtemp") }] },
+    { id: "vol", title: "Dung lượng đã dùng", fmt: fmtPct, yMax: 100, short: true, optional: true,
+      thresholds: [{ v: va, label: `Báo đầy ${va}%`, cls: "bad" }], series: [
+      { key: "vol", name: "Volume đầy nhất", color: cssVar("--rx"), area: true }] },
+  ];
+}
+
+// ---------------- chi tiết router / NAS ----------------
+async function openDrawer(id, kind = "router") {
   S.open = id;
+  S.openKind = kind;
   $("#drawer").classList.remove("hidden");
   $("#maintMenu").classList.add("hidden");
   $("#dBody").innerHTML = `<p class="muted">Đang tải…</p>`;
+  $("#dTitle").textContent = "";
+  $("#dSub").textContent = "";
   await refreshDrawer(true);
 }
-function closeDrawer() { S.open = null; $("#drawer").classList.add("hidden"); }
+function closeDrawer() { S.open = null; Charts.reset(); $("#drawer").classList.add("hidden"); }
+const openObj = () => (S.openKind === "nas" ? S.nas : S.routers).find((r) => r.id === S.open);
+const apiBase = () => (S.openKind === "nas" ? `/api/nas/${S.open}` : `/api/routers/${S.open}`);
+
+function bindRange() {
+  $$("#rangeSeg button").forEach((b) => b.onclick = () => {
+    S.range = +b.dataset.range;
+    $$("#rangeSeg button").forEach((x) => x.classList.toggle("on", x === b));
+    refreshDrawer(false, true);
+  });
+}
 
 function targetsHTML(r) {
   const st = r.state || {};
@@ -436,8 +558,9 @@ function targetsHTML(r) {
     <button class="btn small" id="addTarget">+ Thêm</button></div>${body}</div>`;
 }
 
-async function refreshDrawer(full) {
+async function refreshDrawer(full, chartsOnly) {
   if (!S.open) return;
+  if (S.openKind === "nas") return refreshNas(full, chartsOnly);
   const id = S.open;
   let r, hist;
   try {
@@ -447,8 +570,20 @@ async function refreshDrawer(full) {
     if (full || !$("#dCharts")) $("#dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`;
     return;
   }
-  if (S.open !== id) return;
+  if (S.open !== id || S.openKind !== "router") return;
   S.openRouter = r;
+  if (full || !$("#dCharts")) {
+    $("#dBody").innerHTML = `
+      <div id="dTop"></div>
+      <div id="dTargets"></div>
+      ${historyPanelHTML(routerBlocks())}
+      <div class="panel"><div class="panel-head"><h2>Cổng mạng</h2><span class="muted small" id="ifCount"></span></div>
+        <div class="tbl-wrap" id="ifTable"></div></div>
+      <div class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2></div><div class="events" id="dEvents"></div></div>`;
+    bindRange();
+  }
+  renderHistory(hist, routerBlocks());
+  if (chartsOnly) return;
   const st = r.state || {}, d = st.data || {}, si = statusInfo(r);
   $("#dTitle").innerHTML = `${esc(r.name)} <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(r) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>` : ""}`;
   $("#dSub").textContent = [custName(r.customer_id), r.site, r.host + ":" + r.port, d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
@@ -469,9 +604,6 @@ async function refreshDrawer(full) {
     ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", r.uptime_24h == null ? null : r.uptime_24h.toFixed(1) + "%"],
   ].filter(([, v]) => v != null && v !== "");
 
-  const errBox = st.status === "down" || st.status === "warn"
-    ? `<div class="panel" style="border-color:var(--bad)"><b style="color:var(--bad)">Lỗi lần đọc cuối:</b> ${esc(st.error)}<div class="muted small">Đọc được lần cuối: ${st.last_seen ? fmtTime(st.last_seen) + " (" + fmtAgo(st.last_seen) + ")" : "chưa bao giờ"}</div></div>` : "";
-
   const ifs = (d.interfaces || []).filter((i) => !i.disabled || i.running);
   const ifRows = ifs.map((i) => `<tr>
       <td><span class="st-dot" style="background:var(${i.running ? "--ok" : "--off"})"></span>${esc(i.name)}</td>
@@ -479,34 +611,7 @@ async function refreshDrawer(full) {
       <td class="r dn">${i.running ? fmtBps(i.rx_bps) : "–"}</td><td class="r up">${i.running ? fmtBps(i.tx_bps) : "–"}</td>
       <td class="r ${i.link_downs ? "" : "muted"}">${i.link_downs}</td></tr>`).join("");
 
-  const evs = (r.events || []).slice(0, 30).map((e) => `<div class="ev ev2">
-      <span class="t">${fmtTime(e.ts)}</span><span class="msg"><i class="dot ${e.level}"></i>${esc(e.message)}</span></div>`).join("");
-
-  const rangeBtns = [[1, "1 giờ"], [6, "6 giờ"], [24, "24 giờ"], [168, "7 ngày"]].map(([h, l]) =>
-    `<button data-range="${h}" class="${S.range === h ? "on" : ""}">${l}</button>`).join("");
-
-  if (full || !$("#dCharts")) {
-    $("#dBody").innerHTML = `
-      <div id="dTop"></div>
-      <div id="dTargets"></div>
-      <div class="panel" id="dCharts">
-        <div class="chart-head"><h3>Lịch sử</h3><span class="spacer"></span><div class="seg" id="rangeSeg">${rangeBtns}</div></div>
-        <div class="chart-head"><span class="muted small">Online</span></div>
-        <div class="strip" id="cStrip"></div>
-        <div class="chart-head" style="margin-top:14px"><h3>Băng thông WAN</h3>
-          <div class="legend"><span><i style="background:var(--rx)"></i>Tải xuống</span><span><i style="background:var(--tx)"></i>Tải lên</span></div></div>
-        <div class="chart" id="cTraffic"></div>
-        <div class="chart-head" style="margin-top:14px"><h3>CPU / RAM</h3>
-          <div class="legend"><span><i style="background:var(--accent)"></i>CPU</span><span><i style="background:var(--muted)"></i>RAM</span></div></div>
-        <div class="chart short" id="cCpu"></div>
-        <div id="tempWrap"><div class="chart-head" style="margin-top:14px"><h3>Nhiệt độ</h3></div><div class="chart short" id="cTemp"></div></div>
-      </div>
-      <div class="panel"><div class="panel-head"><h2>Cổng mạng</h2><span class="muted small" id="ifCount"></span></div>
-        <div class="tbl-wrap" id="ifTable"></div></div>
-      <div class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2></div><div class="events" id="dEvents"></div></div>`;
-    $$("#rangeSeg button").forEach((b) => b.onclick = () => { S.range = +b.dataset.range; refreshDrawer(true); });
-  }
-  $("#dTop").innerHTML = `${errBox}
+  $("#dTop").innerHTML = `${errBoxHTML(st)}
       <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
       ${r.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(r.notes)}</div></div>` : ""}`;
   $("#dTargets").innerHTML = targetsHTML(r);
@@ -516,29 +621,112 @@ async function refreshDrawer(full) {
   $("#ifTable").innerHTML = ifs.length
     ? `<table><thead><tr><th>Tên</th><th>Ghi chú</th><th>Loại</th><th class="r">↓ Vào</th><th class="r">↑ Ra</th><th class="r">Lần rớt</th></tr></thead><tbody>${ifRows}</tbody></table>`
     : `<p class="muted">Chưa có số liệu.</p>`;
-  $("#dEvents").innerHTML = evs || `<p class="muted">Chưa có sự kiện.</p>`;
+  $("#dEvents").innerHTML = eventsHTML(r.events);
+}
 
-  const times = hist.map((h) => h.t);
-  const css = getComputedStyle(document.documentElement);
-  const c = (n) => css.getPropertyValue(n).trim();
-  $("#cStrip").innerHTML = hist.length
-    ? hist.map((h) => `<i class="${h.online == null ? "n" : h.online >= 0.999 ? "" : h.online <= 0.001 ? "b" : "p"}" title="${fmtTime(h.t)}"></i>`).join("")
-    : `<i class="n"></i>`;
-  if (hist.length > 1) {
-    lineChart($("#cTraffic"), { times, fmtY: fmtBps, series: [
-      { name: "↓", color: c("--rx"), values: hist.map((h) => h.rx), fill: true },
-      { name: "↑", color: c("--tx"), values: hist.map((h) => h.tx), fill: true }] });
-    lineChart($("#cCpu"), { times, yMax: 100, fmtY: (v) => Math.round(v) + "%", series: [
-      { name: "CPU", color: c("--accent"), values: hist.map((h) => h.cpu), fill: true },
-      { name: "RAM", color: c("--muted"), values: hist.map((h) => h.mem) }] });
-    const hasTemp = hist.some((h) => h.temp != null);
-    $("#tempWrap").classList.toggle("hidden", !hasTemp);
-    if (hasTemp) lineChart($("#cTemp"), { times, fmtY: (v) => Math.round(v) + "°", series: [
-      { name: "Nhiệt", color: c("--warn"), values: hist.map((h) => h.temp) }] });
-  } else {
-    ["#cTraffic", "#cCpu"].forEach((s) => $(s).innerHTML = `<p class="muted small">Chưa đủ số liệu, chờ vài chu kỳ đọc.</p>`);
-    $("#tempWrap").classList.add("hidden");
+function errBoxHTML(st) {
+  return st.status === "down" || st.status === "warn"
+    ? `<div class="panel" style="border-color:var(--bad)"><b style="color:var(--bad)">Lỗi lần đọc cuối:</b> ${esc(st.error)}<div class="muted small">Đọc được lần cuối: ${st.last_seen ? fmtTime(st.last_seen) + " (" + fmtAgo(st.last_seen) + ")" : "chưa bao giờ"}</div></div>` : "";
+}
+function eventsHTML(evs) {
+  return (evs || []).slice(0, 30).map((e) => `<div class="ev ev2">
+      <span class="t">${fmtTime(e.ts)}</span><span class="msg"><i class="dot ${e.level}"></i>${esc(e.message)}</span></div>`).join("")
+    || `<p class="muted">Chưa có sự kiện.</p>`;
+}
+
+const okText = (v, bad = "Lỗi") => (v == null ? null : v ? "Bình thường" : bad);
+async function refreshNas(full, chartsOnly) {
+  const id = S.open;
+  let n, hist;
+  try {
+    [n, hist] = await Promise.all([api("GET", `/api/nas/${id}`), api("GET", `/api/nas/${id}/history?hours=${S.range}`)]);
+  } catch (e) {
+    if (full || !$("#dCharts")) $("#dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return;
   }
+  if (S.open !== id || S.openKind !== "nas") return;
+  S.openRouter = { ...n, _kind: "nas" };
+  if (full || !$("#dCharts")) {
+    $("#dBody").innerHTML = `
+      <div id="dTop"></div>
+      <div id="dStorage"></div>
+      ${historyPanelHTML(nasBlocks())}
+      <div class="panel"><div class="panel-head"><h2>Cổng mạng</h2><span class="muted small" id="ifCount"></span></div>
+        <div class="tbl-wrap" id="ifTable"></div></div>
+      <div class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2></div><div class="events" id="dEvents"></div></div>`;
+    bindRange();
+  }
+  renderHistory(hist, nasBlocks());
+  if (chartsOnly) return;
+  const st = n.state || {}, d = st.data || {}, si = statusInfo(n);
+  $("#dTitle").innerHTML = `${esc(n.name)} <span class="badge kind">NAS</span> <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(n) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>` : ""}`;
+  $("#dSub").textContent = [custName(n.customer_id), n.site, `${n.host}:${n.port} (SNMP)`, d.sys_name && d.sys_name !== n.name ? "tên: " + d.sys_name : ""].filter(Boolean).join(" · ");
+  $("#dMaint").textContent = inMaint(n) ? "Đang bảo trì ▾" : "Bảo trì ▾";
+  $("#dWg").classList.add("hidden");
+
+  const fans = d.fan_sys_ok == null && d.fan_cpu_ok == null ? null : (d.fan_sys_ok !== false && d.fan_cpu_ok !== false ? "Bình thường" : "Lỗi");
+  const info = [
+    ["Model", d.model], ["Hệ điều hành", d.os], ["Serial", d.serial], ["Uptime", fmtDur(d.uptime_s)],
+    ["CPU", d.cpu == null ? null : `${Math.round(d.cpu)}%${d.cpu_count ? " · " + d.cpu_count + " nhân" : ""}`],
+    ["RAM", d.mem_total ? `${fmtBytes(d.mem_used)} / ${fmtBytes(d.mem_total)}` : null],
+    ["Tải hệ thống", d.load ? d.load.map((v) => (v == null ? "–" : v.toFixed(2))).join(" · ") : null],
+    ["Nhiệt độ", d.temp == null ? null : Math.round(d.temp) + "°C"],
+    ["Trạng thái hệ thống", d.sys_status == null ? null : d.sys_status === 1 ? "Bình thường" : "Lỗi"],
+    ["Quạt", fans], ["Nguồn", okText(d.power_ok)],
+    ["Cập nhật DSM", d.upgrade == null ? null : d.upgrade ? "Có bản mới" : "Đang mới nhất"],
+    ["Phản hồi SNMP", d.latency_ms == null ? null : d.latency_ms + " ms"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", n.uptime_24h == null ? null : n.uptime_24h.toFixed(1) + "%"],
+  ].filter(([, v]) => v != null && v !== "");
+  const flags = st.status === "online" ? st.flags || [] : [];
+  const flagBox = flags.length ? `<div class="panel flags"><div class="panel-head"><h2>Cần xử lý</h2></div>
+    ${flags.map((f) => `<div class="flag"><i class="dot ${f.level === "down" ? "down" : "warn"}"></i>${esc(f.text)}</div>`).join("")}</div>` : "";
+  $("#dTop").innerHTML = `${errBoxHTML(st)}${flagBox}
+    <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
+    ${n.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(n.notes)}</div></div>` : ""}`;
+
+  const va = S.info.vol_alert || 90, dta = S.info.disk_temp_alert || 55;
+  const vols = (d.volumes || []).map((v) => {
+    const p = (v.used * 100) / v.total;
+    return `<div class="vol big"><div class="vl"><b>${esc(v.name)}</b><span><b>${p.toFixed(1)}%</b> · đã dùng ${fmtSize(v.used)} / ${fmtSize(v.total)} · còn trống ${fmtSize(v.total - v.used)}</span></div>
+      <div class="bar"><i class="${p >= va ? "crit" : p >= va - 10 ? "hi" : ""}" style="width:${Math.min(100, p)}%"></i></div></div>`;
+  }).join("");
+  const raids = (d.raids || []).map((x) => {
+    const cls = [11, 12].includes(x.status) ? "--bad" : x.status === 1 ? "--ok" : "--warn";
+    return `<tr><td><span class="st-dot" style="background:var(${cls})"></span>${esc(x.name)}</td>
+      <td class="${cls === "--bad" ? "bad-t" : cls === "--warn" ? "warn-t" : ""}">${esc(x.status_text)}</td>
+      <td class="r">${x.total ? fmtSize(x.total - x.free) + " / " + fmtSize(x.total) : ""}</td></tr>`;
+  }).join("");
+  const disks = (d.disks || []).map((k) => {
+    const bad = [4, 5].includes(k.status) || [3, 4].includes(k.health);
+    const warn = !bad && (k.health === 2 || k.bad_sectors > 0);
+    const cls = bad ? "--bad" : warn ? "--warn" : "--ok";
+    const hot = k.temp != null && k.temp >= dta;
+    return `<tr><td><span class="st-dot" style="background:var(${cls})"></span>${esc(k.id)}</td>
+      <td class="muted">${esc(k.model)}</td><td class="muted">${esc(k.type)}</td>
+      <td class="${bad ? "bad-t" : ""}">${esc(k.status_text)}</td>
+      <td class="${bad ? "bad-t" : warn ? "warn-t" : ""}">${esc(k.health_text || "–")}</td>
+      <td class="r ${hot ? "warn-t" : ""}">${k.temp == null ? "–" : Math.round(k.temp) + "°C"}</td>
+      <td class="r ${k.bad_sectors ? "warn-t" : "muted"}">${k.bad_sectors ?? "–"}</td>
+      ${d.disks.some((x) => x.remain_life != null) ? `<td class="r">${k.remain_life == null ? "–" : k.remain_life + "%"}</td>` : ""}</tr>`;
+  }).join("");
+  const life = (d.disks || []).some((x) => x.remain_life != null) ? `<th class="r">Tuổi thọ còn</th>` : "";
+  $("#dStorage").innerHTML = `<div class="panel"><div class="panel-head"><h2>Dung lượng</h2></div>
+      ${vols || `<p class="muted small">Chưa đọc được volume nào.</p>`}
+      ${raids ? `<div class="tbl-wrap" style="margin-top:12px"><table><thead><tr><th>Pool / Volume</th><th>Trạng thái</th><th class="r">Đã dùng</th></tr></thead><tbody>${raids}</tbody></table></div>` : ""}
+    </div>
+    ${disks ? `<div class="panel"><div class="panel-head"><h2>Ổ cứng</h2><span class="muted small">${d.disks.length} ổ</span></div>
+      <div class="tbl-wrap"><table><thead><tr><th>Ổ</th><th>Model</th><th>Loại</th><th>Trạng thái</th><th>Sức khoẻ</th><th class="r">Nhiệt độ</th><th class="r">Bad sector</th>${life}</tr></thead><tbody>${disks}</tbody></table></div></div>`
+    : d.vendor === "generic" ? `<div class="panel"><p class="muted small">NAS này không phải Synology nên chỉ đọc được CPU, RAM, dung lượng và mạng. Tình trạng từng ổ cần MIB riêng của hãng.</p></div>` : ""}`;
+
+  const ifs = d.interfaces || [];
+  $("#ifCount").textContent = `${ifs.length} cổng`;
+  $("#ifTable").innerHTML = ifs.length
+    ? `<table><thead><tr><th>Tên</th><th>Trạng thái</th><th class="r">↓ Vào</th><th class="r">↑ Ra</th></tr></thead><tbody>${ifs.map((i) => `<tr>
+      <td><span class="st-dot" style="background:var(${i.up ? "--ok" : "--off"})"></span>${esc(i.name)}${i.agg ? ` <span class="badge">tính tổng</span>` : ""}</td>
+      <td class="muted">${i.up ? "Đang chạy" : "Không cắm"}</td>
+      <td class="r dn">${i.up ? fmtBps(i.rx_bps) : "–"}</td><td class="r up">${i.up ? fmtBps(i.tx_bps) : "–"}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">Chưa có số liệu.</p>`;
+  $("#dEvents").innerHTML = eventsHTML(n.events);
 }
 
 // bảo trì
@@ -560,7 +748,7 @@ $("#maintMenu").onclick = async (e) => {
   }
   $("#maintMenu").classList.add("hidden");
   try {
-    await api("POST", `/api/routers/${S.open}/maintenance`, { minutes: +minutes });
+    await api("POST", `${apiBase()}/maintenance`, { minutes: +minutes });
     toast(+minutes ? "Đã bật bảo trì, tạm không gửi cảnh báo" : "Đã tắt bảo trì");
     refreshDrawer(); loadOverview();
   } catch (err) { toast(err.message); }
@@ -792,6 +980,61 @@ $("#sslSave").onclick = async (e) => {
   e.target.disabled = false;
 };
 
+// ---------------- form NAS ----------------
+const NAS_F = ["name", "host", "port", "community", "site", "notes", "customer_id"];
+function openNasForm(n) {
+  S.editingNas = n || null;
+  const f = $("#nasForm");
+  f.reset();
+  $("#nTitle").textContent = n ? `Sửa ${n.name}` : "Thêm NAS";
+  $("#nDelete").classList.toggle("hidden", !n);
+  $("#nResult").textContent = "";
+  $("#nResult").className = "test-line";
+  $("#nCustomer").innerHTML = `<option value="">— Không gán —</option>` + S.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  f.elements.community.placeholder = n?.has_community ? "để trống = giữ community cũ" : "vd: rospatrol-ro (đừng để public)";
+  if (n) {
+    for (const k of NAS_F) if (k !== "community") f.elements[k].value = n[k] ?? "";
+    for (const k of ["enabled", "alerts"]) f.elements[k].checked = !!n[k];
+  } else if (S.cust && S.cust !== "none") f.elements.customer_id.value = S.cust;
+  $("#nasModal").classList.remove("hidden");
+  setTimeout(() => f.elements.name.focus(), 30);
+}
+function nasData() {
+  const f = $("#nasForm"), o = {};
+  for (const k of NAS_F) o[k] = f.elements[k].value.trim();
+  for (const k of ["enabled", "alerts"]) o[k] = f.elements[k].checked;
+  return o;
+}
+$$("[data-nclose]").forEach((b) => b.onclick = () => $("#nasModal").classList.add("hidden"));
+$("#nTest").onclick = async (e) => {
+  const out = $("#nResult");
+  e.target.disabled = true;
+  out.className = "test-line"; out.textContent = "Đang thử…";
+  try {
+    const r = await api("POST", "/api/nas/test", { ...nasData(), id: S.editingNas?.id });
+    if (r.ok) { out.className = "test-line ok"; out.textContent = `✓ Đọc được: ${[r.name, r.model, r.os].filter(Boolean).join(" · ")}${r.disks ? ` · ${r.disks} ổ` : ""} · ${r.ms} ms${r.vendor === "generic" ? " (không phải Synology: chỉ có CPU, RAM, dung lượng, mạng)" : ""}`; }
+    else { out.className = "test-line bad"; out.textContent = "✗ " + r.error; }
+  } catch (err) { out.className = "test-line bad"; out.textContent = "✗ " + err.message; }
+  e.target.disabled = false;
+};
+$("#nasForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    if (S.editingNas) await api("PUT", `/api/nas/${S.editingNas.id}`, nasData());
+    else await api("POST", "/api/nas", nasData());
+    $("#nasModal").classList.add("hidden");
+    toast(S.editingNas ? "Đã lưu" : "Đã thêm NAS, đang đọc số liệu…");
+    setTimeout(loadOverview, 300);
+    setTimeout(() => { loadOverview(); if (S.open) refreshDrawer(); }, 2500);
+  } catch (err) { $("#nResult").className = "test-line bad"; $("#nResult").textContent = err.message; }
+};
+$("#nDelete").onclick = async () => {
+  const n = S.editingNas;
+  if (!n || !confirm(`Xoá NAS "${n.name}" cùng toàn bộ lịch sử?`)) return;
+  try { await api("DELETE", `/api/nas/${n.id}`); $("#nasModal").classList.add("hidden"); closeDrawer(); loadOverview(); toast("Đã xoá"); }
+  catch (err) { toast(err.message); }
+};
+
 // ---------------- nhật ký & cài đặt ----------------
 async function loadEvents() {
   const c = $("#evCust").value;
@@ -811,6 +1054,7 @@ function renderSettings() {
     ["Báo mất kết nối sau", i.down_after + " lần đọc lỗi liên tiếp", "DOWN_AFTER"],
     ["Ngưỡng CPU", i.cpu_alert + "% (3 lần liên tiếp)", "CPU_ALERT"],
     ["Ngưỡng nhiệt độ", i.temp_alert + "°C", "TEMP_ALERT"],
+    ["NAS: nhiệt độ / ổ cứng / volume đầy", `${i.nas_temp_alert}°C · ${i.disk_temp_alert}°C · ${i.vol_alert}%`, "NAS_TEMP_ALERT / DISK_TEMP_ALERT / VOLUME_ALERT"],
     ["Bản tin sáng", i.digest_time ? "gửi lúc " + i.digest_time : "tắt", "DIGEST_TIME"],
     ["Giữ lịch sử", i.retention_days + " ngày", "RETENTION_DAYS"],
     ["User mặc định", i.default_user || "(chưa đặt)", "ROUTER_USER / ROUTER_PASS"],
@@ -859,22 +1103,23 @@ function setFilter(f) {
 }
 $("#filter").onclick = (e) => { const b = e.target.closest("button"); if (b) setFilter(b.dataset.f); };
 $("#summary").onclick = (e) => { const s = e.target.closest(".stat"); if (s) setFilter(s.dataset.f); };
-$("#groups").onclick = (e) => { const c = e.target.closest(".card"); if (c) openDrawer(+c.dataset.id); };
+$("#groups").onclick = (e) => { const c = e.target.closest(".card"); if (c) openDrawer(+c.dataset.id, c.dataset.kind); };
 $("#addBtn").onclick = () => openForm();
+$("#addNasBtn").onclick = () => openNasForm();
 $$("[data-close]").forEach((b) => b.onclick = closeDrawer);
 $$("[data-mclose]").forEach((b) => b.onclick = closeForm);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = ["#wgModal", "#tModal", "#custModal", "#modal"].find((s) => !$(s).classList.contains("hidden"));
+  const open = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal"].find((s) => !$(s).classList.contains("hidden"));
   if (open) $(open).classList.add("hidden"); else closeDrawer();
 });
 $("#dPoll").onclick = async (e) => {
   e.target.disabled = true;
-  try { await api("POST", `/api/routers/${S.open}/poll`); await refreshDrawer(); loadOverview(); toast("Đã đọc lại"); }
+  try { await api("POST", `${apiBase()}/poll`); await refreshDrawer(); loadOverview(); toast("Đã đọc lại"); }
   catch (err) { toast(err.message); }
   e.target.disabled = false;
 };
-$("#dEdit").onclick = () => openForm(S.routers.find((r) => r.id === S.open));
+$("#dEdit").onclick = () => (S.openKind === "nas" ? openNasForm(openObj()) : openForm(openObj()));
 $("#mTest").onclick = async (e) => {
   const out = $("#testResult");
   e.target.disabled = true;
@@ -949,7 +1194,7 @@ async function start() {
   timer = setInterval(() => {
     if (document.hidden) return;
     loadOverview();
-    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal"].some((s) => !$(s).classList.contains("hidden"));
+    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal"].some((s) => !$(s).classList.contains("hidden"));
     if (S.open && !modalOpen) refreshDrawer();
     if (S.tab === "events") loadEvents();
   }, 10000);

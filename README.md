@@ -10,6 +10,7 @@ Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, d�
 - Mỗi router: CPU, RAM, nhiệt độ, uptime, băng thông WAN, IP công cộng, DDNS, số máy DHCP, client Wi-Fi, trạng thái từng cổng, biểu đồ 1 giờ đến 14 ngày.
 - **Ping thiết bị sau router** (camera, đầu ghi, AP…) và **từng đường WAN**. Router tự ping, không cần script.
 - Đọc mục **Netwatch** đã cấu hình sẵn trên router.
+- **Theo dõi NAS qua SNMP v2c**: CPU, RAM, nhiệt độ, dung lượng từng volume, băng thông. Với Synology còn đọc được tình trạng từng ổ (sức khoẻ, bad sector, nhiệt độ), RAID, quạt, nguồn và bản DSM. NAS khác (TrueNAS, OpenMediaVault…) đọc được phần chung.
 - **Cảnh báo** qua Telegram và/hoặc Gotify khi:
   - router mất kết nối hoặc có lại
   - router tự khởi động lại
@@ -17,6 +18,7 @@ Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, d�
   - WAN rớt
   - thiết bị không phản hồi
   - firmware bo mạch cũ hơn RouterOS
+  - NAS: ổ hỏng hoặc sắp hỏng, mất ổ, RAID suy giảm/hỏng, volume sắp đầy, NAS nóng, ổ nóng, quạt hoặc nguồn lỗi
 - Mỗi khách có thể có **nhóm Telegram riêng**.
 - **Chế độ bảo trì**: tạm tắt cảnh báo khi đang sửa ở chỗ khách. Hết giờ mà router vẫn rớt thì nhắn bù.
 - **Bản tin sáng**: tổng hợp sự cố 24 giờ qua.
@@ -115,6 +117,16 @@ Mở router → **Thiết bị & đường WAN** → **+ Thêm**:
 
 Mỗi chu kỳ router ping 3 gói. Mất hết 3 gói trong 2 lần liên tiếp thì báo. Mỗi thiết bị mất khoảng 1 giây (thiết bị rớt khoảng 3 giây). Router có nhiều thiết bị thì tăng `POLL_INTERVAL`.
 
+## NAS
+
+Bấm **+ NAS** ở trang Tổng quan, nhập IP và community SNMP rồi bấm **Thử kết nối**.
+
+Bật SNMP trên Synology: **Control Panel → Terminal & SNMP → SNMP**, tick **SNMPv1, SNMPv2c**, đặt community riêng (đừng để `public`). Trong **Control Panel → Security → Firewall**, chỉ cho IP máy chạy RosPatrol vào UDP 161.
+
+RosPatrol chỉ nói được SNMP v2c, vì v3 cần mã hoá AES/DES mà thư viện chuẩn của Python không có. Community v2c đi dạng chữ thường trên mạng, nên giới hạn bằng firewall như trên là đủ trong LAN. NAS ở xa thì đi qua VPN.
+
+Synology đọc được thêm (MIB riêng `1.3.6.1.4.1.6574`): tình trạng và sức khoẻ từng ổ, bad sector, tuổi thọ SSD, RAID/Storage Pool, quạt, nguồn, có bản DSM mới hay không. Dung lượng volume lấy từ bảng RAID (số 64-bit), nên volume lớn hơn 8 TB vẫn đúng.
+
 ## Thông báo
 
 - **Telegram:**
@@ -135,7 +147,10 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 | `POLL_INTERVAL` | 30 | giây giữa 2 lần đọc |
 | `DOWN_AFTER` | 2 | số lần đọc lỗi liên tiếp mới báo mất kết nối |
 | `CPU_ALERT` | 90 | ngưỡng CPU %, phải vượt 3 lần liên tiếp |
-| `TEMP_ALERT` | 75 | ngưỡng nhiệt độ °C |
+| `TEMP_ALERT` | 75 | ngưỡng nhiệt độ router °C |
+| `NAS_TEMP_ALERT` | 60 | ngưỡng nhiệt độ NAS °C |
+| `DISK_TEMP_ALERT` | 55 | ngưỡng nhiệt độ từng ổ cứng °C |
+| `VOLUME_ALERT` | 90 | báo khi volume dùng quá bao nhiêu % |
 | `RETENTION_DAYS` | 14 | số ngày giữ lịch sử |
 | `DIGEST_TIME` | 08:00 | giờ gửi bản tin sáng; trống thì tắt |
 | `TZ` | Asia/Ho_Chi_Minh | múi giờ |
@@ -158,6 +173,6 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 
 ## English summary
 
-RosPatrol is a self-hosted web app that monitors a fleet of MikroTik RouterOS devices through the RouterOS API, with no agent or script on the routers. It shows resources, WAN traffic, interfaces, DHCP and Wi-Fi clients, pings devices and WAN lines from each router, groups routers by customer, and sends alerts to Telegram or Gotify (down/up, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware), with maintenance windows and a daily digest. Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI is currently in Vietnamese.
+RosPatrol is a self-hosted web app that monitors a fleet of MikroTik RouterOS devices through the RouterOS API, with no agent or script on the routers. It shows resources, WAN traffic, interfaces, DHCP and Wi-Fi clients, pings devices and WAN lines from each router, monitors NAS boxes over SNMP v2c (Synology disks, RAID and volumes in detail; generic Linux NAS for CPU, RAM, storage and traffic), groups everything by customer, and sends alerts to Telegram or Gotify (down/up, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware, failing disk, degraded RAID, volume almost full), with maintenance windows and a daily digest. Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI is currently in Vietnamese.
 
 Quick start: `docker run -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest`

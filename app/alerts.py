@@ -6,7 +6,7 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
-UA = {"User-Agent": "RosPatrol/0.2.3"}
+UA = {"User-Agent": "RosPatrol/0.3"}
 
 
 def fmt_duration(sec):
@@ -105,8 +105,12 @@ class Monitor:
         self.down_after = int(cfg.get("DOWN_AFTER", 2))
         self.cpu_alert = float(cfg.get("CPU_ALERT", 90))
         self.temp_alert = float(cfg.get("TEMP_ALERT", 75))
+        self.nas_temp_alert = float(cfg.get("NAS_TEMP_ALERT", 60))
+        self.disk_temp_alert = float(cfg.get("DISK_TEMP_ALERT", 55))
+        self.vol_alert = float(cfg.get("VOLUME_ALERT", 90))
         self.state = {}
         self.tstate = {}
+        self.nstate = {}
         self.lock = threading.Lock()
 
     # ---------- truy vấn ----------
@@ -126,15 +130,26 @@ class Monitor:
         with self.lock:
             self.tstate.pop(tid, None)
 
+    def nas_state(self, nid):
+        with self.lock:
+            return dict(self.nstate.get(nid) or {"status": "unknown"})
+
+    def forget_nas(self, nid):
+        with self.lock:
+            self.nstate.pop(nid, None)
+
     # ---------- gửi ----------
     @staticmethod
     def in_maint(router, now=None):
         return (router.get("maint_until") or 0) > (now or time.time())
 
-    def _event(self, router, level, kind, msg, notify=True, priority=5, target=None, title=None):
+    def _event(self, router, level, kind, msg, notify=True, priority=5, target=None, title=None, nas=False):
         muted = self.in_maint(router)
         log_msg = msg + (" (đang bảo trì, không gửi cảnh báo)" if muted and notify else "")
-        self.store.add_event(router["id"], level, kind, log_msg, target_id=target["id"] if target else None)
+        if nas:
+            self.store.add_event(None, level, kind, log_msg, nas_id=router["id"])
+        else:
+            self.store.add_event(router["id"], level, kind, log_msg, target_id=target["id"] if target else None)
         if not notify or muted or not router.get("alerts", 1):
             return False
         if target is not None and not target.get("alerts", 1):
@@ -263,3 +278,119 @@ class Monitor:
                                 priority=7, target=t)
                 elif ts["status"] not in ("down",):
                     ts["status"] = "warn"
+
+    # ---------- NAS ----------
+    def _flag(self, nas, st, key, active, level, msg_on, msg_off=None, priority=6, notify_off=True):
+        """Báo một lần khi vấn đề xuất hiện, báo hết khi vấn đề qua. Trạng thái nằm trong st['flags']."""
+        flags = st.setdefault("flags", {})
+        if active and key not in flags:
+            flags[key] = {"level": level, "text": msg_on}
+            self._event(nas, level, key.split(":")[0], msg_on, priority=priority, nas=True)
+        elif active:
+            flags[key]["text"] = msg_on
+        elif not active and key in flags:
+            flags.pop(key)
+            if msg_off:
+                self._event(nas, "up", key.split(":")[0], msg_off, notify=notify_off, nas=True)
+
+    def process_nas(self, nas, res):
+        nid = nas["id"]
+        with self.lock:
+            st = self.nstate.setdefault(nid, {"status": "unknown", "fails": 0})
+        now = res["ts"]
+        maint = self.in_maint(nas, now)
+
+        if not maint and st.get("muted_down") and st["status"] == "down" and not res["ok"]:
+            st["muted_down"] = False
+            self._event(nas, "down", "down",
+                        f"Hết bảo trì nhưng NAS vẫn mất kết nối từ {fmt_duration(now - st.get('down_since', now))} trước: "
+                        f"{res.get('error')}", priority=8, nas=True)
+
+        if not res["ok"]:
+            st["fails"] = st.get("fails", 0) + 1
+            st["error"] = res.get("error")
+            st["last_try"] = now
+            if st["fails"] >= self.down_after and st["status"] != "down":
+                prev = st["status"]
+                st["status"] = "down"
+                st["down_since"] = st.get("last_seen") or now
+                st["muted_down"] = maint
+                self._event(nas, "down", "down", f"NAS mất kết nối: {res.get('error')}"
+                            + ("" if prev != "unknown" else " (chưa từng kết nối được)"), priority=8, nas=True)
+            elif st["status"] != "down":
+                st["status"] = "warn"
+            return
+
+        data = {k: v for k, v in res.items() if k != "ok"}
+        prev = st.get("data") or {}
+        if st["status"] == "down":
+            gone = now - st.get("down_since", now)
+            extra = ""
+            if data.get("uptime_s") is not None and data["uptime_s"] < gone:
+                extra = " NAS đã khởi động lại (có thể mất điện)."
+            self._event(nas, "up", "up", f"NAS kết nối lại sau {fmt_duration(gone)}.{extra}", nas=True)
+            st["muted_down"] = False
+        elif prev.get("uptime_s") is not None and data.get("uptime_s") is not None \
+                and data["uptime_s"] + 60 < prev["uptime_s"]:
+            self._event(nas, "warn", "reboot", f"NAS vừa khởi động lại (uptime {fmt_duration(data['uptime_s'])}).",
+                        nas=True)
+        if prev.get("os") and data.get("os") and prev["os"] != data["os"]:
+            self._event(nas, "info", "version", f"Hệ điều hành đổi từ {prev['os']} sang {data['os']}.",
+                        notify=False, nas=True)
+
+        f = lambda *a, **k: self._flag(nas, st, *a, **k)  # noqa: E731
+        f("system", data.get("sys_status") == 2, "down", "NAS báo lỗi hệ thống (System status: Failed).",
+          "Trạng thái hệ thống NAS đã bình thường.", priority=8)
+        f("power", data.get("power_ok") is False, "down", "NAS báo lỗi nguồn.", "Nguồn NAS đã bình thường.", priority=8)
+        f("fan", data.get("fan_sys_ok") is False or data.get("fan_cpu_ok") is False, "warn", "Quạt NAS báo lỗi.",
+          "Quạt NAS đã bình thường.", priority=7)
+        t = data.get("temp")
+        if t is not None:
+            hot = t >= self.nas_temp_alert or ("temp" in st.get("flags", {}) and t >= self.nas_temp_alert - 5)
+            f("temp", hot, "warn", f"Nhiệt độ NAS cao: {t:.0f}°C", f"Nhiệt độ NAS đã giảm: {t:.0f}°C", notify_off=False)
+
+        seen = set()
+        for d in data.get("disks") or []:
+            key = d["id"]
+            seen.add(key)
+            label = f"{d['id']}" + (f" ({d['model']})" if d.get("model") else "")
+            failed = d.get("status") in (4, 5) or d.get("health") in (3, 4)
+            warned = d.get("health") == 2 or (d.get("bad_sectors") or 0) > 0 and not failed
+            why = d.get("health_text") if d.get("health") in (2, 3, 4) else d.get("status_text")
+            if d.get("bad_sectors"):
+                why = f"{why}, {d['bad_sectors']} bad sector"
+            f(f"disk:{key}", failed or warned, "down" if failed else "warn",
+              f"Ổ {label} {'hỏng' if failed else 'có dấu hiệu sắp hỏng'}: {why}.", f"Ổ {label} đã bình thường.",
+              priority=8 if failed else 7)
+            dt = d.get("temp")
+            if dt is not None:
+                hot = dt >= self.disk_temp_alert or (f"dtemp:{key}" in st.get("flags", {}) and dt >= self.disk_temp_alert - 3)
+                f(f"dtemp:{key}", hot, "warn", f"Ổ {d['id']} nóng: {dt:.0f}°C", f"Ổ {d['id']} đã nguội: {dt:.0f}°C",
+                  notify_off=False)
+        known = st.setdefault("disk_ids", set())
+        for key in known - seen:
+            if data.get("disks") is not None and prev.get("disks"):
+                f(f"missing:{key}", True, "down", f"Không thấy ổ {key} nữa (bị rút hoặc chết hẳn).", priority=8)
+        for key in seen:
+            f(f"missing:{key}", False, "down", "", f"Ổ {key} đã có lại.")
+        st["disk_ids"] = known | seen
+
+        for r in data.get("raids") or []:
+            s_ = r.get("status")
+            f(f"raid:{r['name']}", s_ in (11, 12), "down", f"{r['name']}: {r['status_text']}.",
+              f"{r['name']} đã bình thường.", priority=9)
+        for v in data.get("volumes") or []:
+            p = v["used"] * 100 / v["total"]
+            key = f"volume:{v['name']}"
+            full = p >= self.vol_alert or (key in st.get("flags", {}) and p >= self.vol_alert - 3)
+            f(key, full, "warn", f"{v['name']} sắp đầy: {p:.0f}% ({_gb(v['used'])}/{_gb(v['total'])}).",
+              f"{v['name']} đã bớt đầy: {p:.0f}%.", notify_off=False)
+        if data.get("upgrade") and not prev.get("upgrade"):
+            self._event(nas, "info", "upgrade", "Có bản cập nhật DSM mới.", notify=False, nas=True)
+
+        st.update({"status": "online", "fails": 0, "error": None, "data": data, "last_seen": now, "last_try": now})
+
+
+def _gb(b):
+    tb = b / 1e12
+    return f"{tb:.1f} TB" if tb >= 1 else f"{b / 1e9:.0f} GB"

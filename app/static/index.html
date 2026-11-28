@@ -21,7 +21,7 @@
   <header class="top">
     <div class="brand"><span class="logo"></span><span class="app-name">RosPatrol</span></div>
     <nav class="tabs">
-      <button data-tab="routers" class="on">Router</button>
+      <button data-tab="routers" class="on">Tổng quan</button>
       <button data-tab="customers">Khách hàng</button>
       <button data-tab="events">Nhật ký</button>
       <button data-tab="settings">Cài đặt</button>
@@ -43,12 +43,13 @@
           <button data-f="all" class="on">Tất cả</button>
           <button data-f="bad">Có vấn đề</button>
         </div>
+        <button class="btn" id="addNasBtn">+ NAS</button>
         <button class="btn primary" id="addBtn">+ Thêm router</button>
       </div>
       <div id="groups"></div>
       <div class="empty hidden" id="empty">
         <h3>Chưa có router nào</h3>
-        <p>Bấm <b>+ Thêm router</b>, nhập IP của router (vd 10.11.12.101) và user API chỉ đọc.</p>
+        <p>Bấm <b>+ Thêm router</b>, nhập IP của router (vd 10.11.12.101) và user API chỉ đọc. NAS thì bấm <b>+ NAS</b>.</p>
       </div>
     </section>
 
@@ -189,6 +190,34 @@
   </form>
 </div>
 
+<!-- form NAS -->
+<div id="nasModal" class="modal hidden">
+  <div class="drawer-bg" data-nclose></div>
+  <form class="modal-box" id="nasForm" autocomplete="off">
+    <h2 id="nTitle">Thêm NAS</h2>
+    <p class="muted small">Đọc qua SNMP v2c. Trên Synology: <b>Control Panel → Terminal &amp; SNMP → SNMP</b>, bật SNMPv1/v2c, đặt community riêng (đừng dùng <code>public</code>). Firewall DSM chỉ cho máy chạy RosPatrol vào UDP 161. NAS khác (TrueNAS, OMV…) vẫn đọc được CPU, RAM, dung lượng và mạng.</p>
+    <div class="form-grid">
+      <label>Tên hiển thị *<input name="name" required placeholder="vd: DS920+ nhà"></label>
+      <label>Khách hàng<select name="customer_id" id="nCustomer"></select></label>
+      <label>Địa chỉ (IP hoặc tên miền) *<input name="host" required placeholder="192.168.1.20"></label>
+      <label>Cổng SNMP<input name="port" type="number" value="161"></label>
+      <label class="span2">Community<input name="community" type="password"></label>
+      <label class="span2">Địa điểm<input name="site" placeholder="vd: Văn phòng Q7"></label>
+      <label class="span2">Ghi chú<textarea name="notes" rows="2"></textarea></label>
+      <label class="check"><input type="checkbox" name="enabled" checked> Đang giám sát</label>
+      <label class="check"><input type="checkbox" name="alerts" checked> Gửi cảnh báo</label>
+    </div>
+    <div class="test-line" id="nResult"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger ghost hidden" id="nDelete">Xoá</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="nTest">Thử kết nối</button>
+      <button type="button" class="btn ghost" data-nclose>Huỷ</button>
+      <button type="submit" class="btn primary">Lưu</button>
+    </div>
+  </form>
+</div>
+
 <!-- form khách hàng -->
 <div id="custModal" class="modal hidden">
   <div class="drawer-bg" data-cclose></div>
@@ -261,6 +290,7 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
+<script src="/static/charts.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

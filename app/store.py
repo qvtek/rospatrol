@@ -57,6 +57,25 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS idx_events ON events(ts);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS nas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER DEFAULT 161,
+    community TEXT DEFAULT '',
+    site TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    customer_id INTEGER,
+    enabled INTEGER DEFAULT 1,
+    alerts INTEGER DEFAULT 1,
+    maint_until REAL DEFAULT 0,
+    created REAL
+);
+CREATE TABLE IF NOT EXISTS nas_samples (
+    nas_id INTEGER, ts REAL, online INTEGER, cpu REAL, mem_pct REAL, temp REAL,
+    rx_bps REAL, tx_bps REAL, vol_pct REAL, disk_temp REAL
+);
+CREATE INDEX IF NOT EXISTS idx_nas_samples ON nas_samples(nas_id, ts);
 """
 
 # cột thêm sau v0.1: (bảng, cột, kiểu)
@@ -66,11 +85,13 @@ MIGRATIONS = [
     ("events", "target_id", "INTEGER"),
     ("routers", "conn_type", "TEXT DEFAULT 'direct'"),
     ("routers", "wg_pubkey", "TEXT DEFAULT ''"),
+    ("events", "nas_id", "INTEGER"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
                  "site", "notes", "enabled", "alerts", "customer_id", "conn_type", "wg_pubkey"]
 CUSTOMER_FIELDS = ["name", "contact", "phone", "notes", "tg_chat"]
+NAS_FIELDS = ["name", "host", "port", "community", "site", "notes", "customer_id", "enabled", "alerts"]
 TARGET_FIELDS = ["router_id", "name", "address", "kind", "interface", "routing_table", "enabled", "alerts"]
 
 
@@ -105,7 +126,7 @@ class Store:
                 if r["password"] and not r["password"].startswith("enc1:"):
                     self.db.execute("UPDATE routers SET password=? WHERE id=?",
                                     (box.encrypt(r["password"]), r["id"]))
-            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '3')")
             self.db.commit()
 
     def _q(self, sql, args=(), commit=False):
@@ -134,7 +155,8 @@ class Store:
     # ---------- khách hàng ----------
     def customers(self):
         return [dict(r) for r in self._q(
-            """SELECT c.*, (SELECT COUNT(*) FROM routers r WHERE r.customer_id=c.id) AS router_count
+            """SELECT c.*, (SELECT COUNT(*) FROM routers r WHERE r.customer_id=c.id) AS router_count,
+                      (SELECT COUNT(*) FROM nas n WHERE n.customer_id=c.id) AS nas_count
                FROM customers c ORDER BY c.name COLLATE NOCASE""").fetchall()]
 
     def customer(self, cid):
@@ -150,6 +172,7 @@ class Store:
     def delete_customer(self, cid):
         with self.lock:
             self.db.execute("UPDATE routers SET customer_id=NULL WHERE customer_id=?", (cid,))
+            self.db.execute("UPDATE nas SET customer_id=NULL WHERE customer_id=?", (cid,))
             self.db.execute("DELETE FROM customers WHERE id=?", (cid,))
             self.db.commit()
 
@@ -256,7 +279,7 @@ class Store:
                       AVG(latency_ms) AS lat
                FROM samples WHERE router_id=? AND ts>=? GROUP BY t ORDER BY t""",
             (bucket, bucket, rid, since)).fetchall()
-        return [dict(r) for r in rows]
+        return {"bucket": bucket, "rows": [dict(r) for r in rows]}
 
     def uptime_pct(self, hours=24):
         since = time.time() - hours * 3600
@@ -270,20 +293,96 @@ class Store:
                           FROM samples WHERE ts>=? GROUP BY router_id""", (since,)).fetchall()
         return {r["router_id"]: (r["bad"] or 0, r["n"]) for r in rows}
 
-    # ---------- nhật ký ----------
-    def add_event(self, rid, level, kind, message, ts=None, target_id=None):
-        self._q("INSERT INTO events (ts, router_id, level, kind, message, target_id) VALUES (?,?,?,?,?,?)",
-                (ts or time.time(), rid, level, kind, message, target_id), commit=True)
+    # ---------- NAS ----------
+    def _nas_out(self, row):
+        n = dict(row)
+        try:
+            n["community"] = self.box.decrypt(n.get("community") or "")
+        except ValueError:
+            n["community"] = ""
+            n["password_error"] = True
+        return n
 
-    def events(self, limit=200, rid=None, since=None, customer_id=None):
-        sql = """SELECT e.*, r.name AS router_name, r.customer_id FROM events e
-                 LEFT JOIN routers r ON r.id=e.router_id WHERE 1=1"""
+    def nas_list(self, only_enabled=False):
+        sql = "SELECT * FROM nas" + (" WHERE enabled=1" if only_enabled else "")
+        return [self._nas_out(r) for r in self._q(sql + " ORDER BY name COLLATE NOCASE").fetchall()]
+
+    def nas(self, nid):
+        r = self._q("SELECT * FROM nas WHERE id=?", (nid,)).fetchone()
+        return self._nas_out(r) if r else None
+
+    def add_nas(self, data):
+        data = dict(data)
+        if "community" in data:
+            data["community"] = self.box.encrypt(data["community"])
+        return self._insert("nas", NAS_FIELDS, data)
+
+    def update_nas(self, nid, data):
+        data = dict(data)
+        if "community" in data:
+            data["community"] = self.box.encrypt(data["community"])
+        self._update("nas", NAS_FIELDS, nid, data)
+
+    def set_nas_maintenance(self, ids, until):
+        with self.lock:
+            self.db.executemany("UPDATE nas SET maint_until=? WHERE id=?", [(until, i) for i in ids])
+            self.db.commit()
+
+    def delete_nas(self, nid):
+        with self.lock:
+            self.db.execute("DELETE FROM nas WHERE id=?", (nid,))
+            self.db.execute("DELETE FROM nas_samples WHERE nas_id=?", (nid,))
+            self.db.execute("DELETE FROM events WHERE nas_id=?", (nid,))
+            self.db.commit()
+
+    def add_nas_sample(self, nid, st):
+        mem_pct = None
+        if st.get("mem_total") and st.get("mem_used") is not None:
+            mem_pct = st["mem_used"] * 100 / st["mem_total"]
+        self._q("INSERT INTO nas_samples VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (nid, st["ts"], 1 if st["ok"] else 0, st.get("cpu"), mem_pct, st.get("temp"),
+                 st.get("rx_bps"), st.get("tx_bps"), st.get("vol_pct"), st.get("disk_temp_max")), commit=True)
+
+    def nas_history(self, nid, hours, points=300):
+        since = time.time() - hours * 3600
+        bucket = max(30, int(hours * 3600 / points))
+        rows = self._q(
+            """SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(online) AS online, AVG(cpu) AS cpu, AVG(mem_pct) AS mem,
+                      MAX(temp) AS temp, AVG(rx_bps) AS rx, AVG(tx_bps) AS tx, MAX(vol_pct) AS vol,
+                      MAX(disk_temp) AS dtemp
+               FROM nas_samples WHERE nas_id=? AND ts>=? GROUP BY t ORDER BY t""",
+            (bucket, bucket, nid, since)).fetchall()
+        return {"bucket": bucket, "rows": [dict(r) for r in rows]}
+
+    def nas_uptime_pct(self, hours=24):
+        since = time.time() - hours * 3600
+        rows = self._q("SELECT nas_id, AVG(online)*100 AS pct FROM nas_samples WHERE ts>=? GROUP BY nas_id",
+                       (since,)).fetchall()
+        return {r["nas_id"]: r["pct"] for r in rows}
+
+    def nas_downtime(self, since):
+        rows = self._q("""SELECT nas_id, SUM(1-online) AS bad, COUNT(*) AS n
+                          FROM nas_samples WHERE ts>=? GROUP BY nas_id""", (since,)).fetchall()
+        return {r["nas_id"]: (r["bad"] or 0, r["n"]) for r in rows}
+
+    # ---------- nhật ký ----------
+    def add_event(self, rid, level, kind, message, ts=None, target_id=None, nas_id=None):
+        self._q("INSERT INTO events (ts, router_id, level, kind, message, target_id, nas_id) VALUES (?,?,?,?,?,?,?)",
+                (ts or time.time(), rid, level, kind, message, target_id, nas_id), commit=True)
+
+    def events(self, limit=200, rid=None, since=None, customer_id=None, nas_id=None):
+        sql = """SELECT e.*, COALESCE(r.name, n.name) AS router_name,
+                        COALESCE(r.customer_id, n.customer_id) AS customer_id FROM events e
+                 LEFT JOIN routers r ON r.id=e.router_id LEFT JOIN nas n ON n.id=e.nas_id WHERE 1=1"""
         args = []
         if rid:
             sql += " AND e.router_id=?"
             args.append(rid)
+        if nas_id:
+            sql += " AND e.nas_id=?"
+            args.append(nas_id)
         if customer_id:
-            sql += " AND r.customer_id=?"
+            sql += " AND COALESCE(r.customer_id, n.customer_id)=?"
             args.append(customer_id)
         if since:
             sql += " AND e.ts>=?"
@@ -304,5 +403,6 @@ class Store:
         with self.lock:
             self.db.execute("DELETE FROM samples WHERE ts<?", (now - sample_days * 86400,))
             self.db.execute("DELETE FROM target_samples WHERE ts<?", (now - sample_days * 86400,))
+            self.db.execute("DELETE FROM nas_samples WHERE ts<?", (now - sample_days * 86400,))
             self.db.execute("DELETE FROM events WHERE ts<?", (now - event_days * 86400,))
             self.db.commit()

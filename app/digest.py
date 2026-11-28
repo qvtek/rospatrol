@@ -37,7 +37,7 @@ def build_digest(store, monitor, poll_interval, tz):
         for t in store.targets(r["id"], only_enabled=True):
             ts = monitor.target_state(t["id"])
             if ts.get("status") == "down" and st.get("status") == "online":
-                target_lines.append(f"• {t['name']} ({t['address']}) · {r['name']}")
+                target_lines.append(f"• {t['name']} ({t['address']}) · {r['name']}: không phản hồi")
 
     dt = store.downtime(since)
     evs = store.events(1000, since=since)
@@ -70,14 +70,42 @@ def build_digest(store, monitor, poll_interval, tz):
         if parts:
             hist_lines.append(f"• {r['name']}: " + ", ".join(parts))
 
+    # NAS
+    nas = [n for n in store.nas_list() if n["enabled"]]
+    nas_online, nas_lines = 0, []
+    ndt = store.nas_downtime(since) if nas else {}
+    nev = {}
+    for e in evs:
+        if e.get("nas_id"):
+            nev.setdefault(e["nas_id"], []).append(e)
+    for n in nas:
+        st = monitor.nas_state(n["id"])
+        who = n["name"] + (f" · {customers[n['customer_id']]}" if n.get("customer_id") in customers else "")
+        if st.get("status") == "online":
+            nas_online += 1
+            for fl in (st.get("flags") or {}).values():
+                (down_lines if fl["level"] == "down" else target_lines).append(f"• {who}: {fl['text']}")
+        elif st.get("status") == "down":
+            down_lines.append(f"• {who}: NAS mất từ {fmt_duration(now - st.get('down_since', now))} trước")
+        es = nev.get(n["id"], [])
+        bad, _n = ndt.get(n["id"], (0, 0))
+        parts = []
+        downs = sum(1 for e in es if e["kind"] == "down")
+        if downs:
+            parts.append(f"rớt {downs} lần, tổng khoảng {fmt_duration(bad * poll_interval)}")
+        if any(e["kind"] == "reboot" or (e["kind"] == "up" and "khởi động lại" in e["message"]) for e in es):
+            parts.append("khởi động lại")
+        if parts:
+            nas_lines.append(f"• {n['name']}: " + ", ".join(parts))
+
     day = datetime.now(tz).strftime("%d/%m")
-    lines = [f"Đang chạy {online}/{len(routers)} router."]
+    lines = [f"Đang chạy {online}/{len(routers)} router" + (f", {nas_online}/{len(nas)} NAS." if nas else ".")]
     if down_lines:
-        lines += ["", "Đang mất kết nối:", *down_lines]
+        lines += ["", "Đang có sự cố:", *down_lines]
     if target_lines:
-        lines += ["", "Thiết bị không phản hồi:", *target_lines]
+        lines += ["", "Cần để ý:", *target_lines]
     lines += ["", "24 giờ qua:"]
-    lines += hist_lines or ["• Không có sự cố."]
+    lines += (hist_lines + nas_lines) or ["• Không có sự cố."]
     return f"📋 Bản tin sáng {day}", "\n".join(lines)
 
 

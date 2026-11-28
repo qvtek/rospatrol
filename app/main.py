@@ -15,16 +15,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import collector
+import nascollector
 import sslsetup
 import wireguard
 from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
-from store import CUSTOMER_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
+from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.2.6"
+VERSION = "0.3.0"
 
 CFG = dict(os.environ)
 
@@ -62,8 +63,10 @@ if DEMO:
     import demo
     demo.seed(store)
     POLL = demo.poll_router
+    POLL_NAS = demo.poll_nas
 else:
     POLL = collector.poll_router
+    POLL_NAS = nascollector.poll_nas
 
 pool = ThreadPoolExecutor(max_workers=int(CFG.get("WORKERS", 8)))
 _poll_locks = {}
@@ -91,12 +94,34 @@ def poll_one(router):
         lock.release()
 
 
+_nas_locks = {}
+
+
+def poll_nas_one(nas):
+    lock = _nas_locks.setdefault(nas["id"], threading.Lock())
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        res = POLL_NAS(nas)
+        nas = store.nas(nas["id"])
+        if not nas:
+            return
+        store.add_nas_sample(nas["id"], res)
+        monitor.process_nas(nas, res)
+    except Exception as e:  # noqa: BLE001
+        print(f"[poll] NAS {nas['name']}: {e!r}", flush=True)
+    finally:
+        lock.release()
+
+
 def poller():
     last_cleanup = 0
     while True:
         start = time.time()
         for r in store.routers(only_enabled=True):
             pool.submit(poll_one, r)
+        for n in store.nas_list(only_enabled=True):
+            pool.submit(poll_nas_one, n)
         if start - last_cleanup > 3600:
             store.cleanup(RETENTION_DAYS)
             last_cleanup = start
@@ -170,6 +195,50 @@ def public_router(r, with_state=True, uptime=None, detail=False):
         if detail:
             out["targets"] = ts
     return out
+
+
+def public_nas(n, with_state=True, uptime=None, detail=False):
+    out = {k: n.get(k) for k in NAS_FIELDS if k != "community"}
+    out["id"] = n["id"]
+    out["has_community"] = bool(n.get("community"))
+    out["password_error"] = bool(n.get("password_error"))
+    out["maint_until"] = n.get("maint_until") or 0
+    if with_state:
+        st = monitor.nas_state(n["id"])
+        st.pop("disk_ids", None)
+        if not n.get("enabled"):
+            st["status"] = "disabled"
+        st["flags"] = list((st.get("flags") or {}).values())
+        if not detail and st.get("data"):
+            st["data"] = {k: v for k, v in st["data"].items() if k not in ("interfaces", "descr")}
+        out["state"] = st
+        if uptime is not None:
+            out["uptime_24h"] = uptime.get(n["id"])
+    return out
+
+
+def clean_nas_input(body, partial=False):
+    data = {}
+    for f in NAS_FIELDS:
+        if f not in body:
+            continue
+        v = body[f]
+        if f == "port":
+            v = int(v or 161)
+        elif f == "customer_id":
+            v = int(v) if v not in (None, "", 0, "0") else None
+        elif f in ("enabled", "alerts"):
+            v = _bool(v)
+        else:
+            v = str(v or "").strip()
+        data[f] = v
+    if not partial and (not data.get("name") or not data.get("host")):
+        raise ValueError("Cần nhập tên và địa chỉ NAS")
+    if "host" in data and not re.match(r"^[A-Za-z0-9.\-:\[\]]+$", data["host"]):
+        raise ValueError("Địa chỉ NAS không hợp lệ")
+    if data.get("customer_id") and not store.customer(data["customer_id"]):
+        raise ValueError("Khách hàng không tồn tại")
+    return data
 
 
 def _bool(v):
@@ -346,12 +415,16 @@ class Handler(BaseHTTPRequestHandler):
                 "channels": notifier.channels, "cpu_alert": monitor.cpu_alert, "temp_alert": monitor.temp_alert,
                 "down_after": monitor.down_after, "auth": bool(UI_PASSWORD),
                 "default_user": DEFAULTS["user"], "retention_days": RETENTION_DAYS,
+                "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
+                "vol_alert": monitor.vol_alert,
                 "digest_time": DIGEST_TIME, "now": time.time(),
             })
 
         if p == "/api/overview" and method == "GET":
             up = store.uptime_pct(24)
+            nup = store.nas_uptime_pct(24)
             return self._send(200, {"routers": [public_router(r, uptime=up) for r in store.routers()],
+                                    "nas": [public_nas(n, uptime=nup) for n in store.nas_list()],
                                     "customers": store.customers(), "now": time.time()})
 
         if p == "/api/events" and method == "GET":
@@ -384,6 +457,8 @@ class Handler(BaseHTTPRequestHandler):
                 sent = notifier.send(title, body, 4, wait=True)
             return self._send(200, {"title": title, "body": body, "sent": sent})
 
+        if p == "/api/nas" or p.startswith("/api/nas/"):
+            return self.nas_api(method, p, q)
         if p.startswith("/api/wg/"):
             return self.wg_api(method, p)
         if p.startswith("/api/ssl/"):
@@ -409,9 +484,12 @@ class Handler(BaseHTTPRequestHandler):
                 store.delete_customer(cid)
                 return self._send(200, {"ok": True})
             if sub == "/maintenance" and method == "POST":
+                body = self._json()
                 ids = [r["id"] for r in store.routers() if r.get("customer_id") == cid]
-                until = self._maint(ids, self._json())
-                return self._send(200, {"ok": True, "maint_until": until, "routers": len(ids)})
+                until = self._maint(ids, body)
+                nids = [n["id"] for n in store.nas_list() if n.get("customer_id") == cid]
+                self._nas_maint(nids, body)
+                return self._send(200, {"ok": True, "maint_until": until, "routers": len(ids) + len(nids)})
 
         # ---------- router ----------
         if p == "/api/routers" and method == "POST":
@@ -488,6 +566,87 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.target_history(tid, hours))
 
         return self._send(404, {"error": "không tìm thấy"})
+
+    # ---------- NAS ----------
+    def nas_api(self, method, p, q):
+        if p == "/api/nas" and method == "GET":
+            return self._send(200, [public_nas(n) for n in store.nas_list()])
+        if p == "/api/nas" and method == "POST":
+            nid = store.add_nas(clean_nas_input(self._json()))
+            n = store.nas(nid)
+            store.add_event(None, "info", "added", f"Thêm NAS {n['name']} ({n['host']})", nas_id=nid)
+            if n["enabled"]:
+                pool.submit(poll_nas_one, n)
+            return self._send(201, public_nas(n))
+        if p == "/api/nas/test" and method == "POST":
+            return self.test_nas(self._json())
+        m = re.match(r"^/api/nas/(\d+)(/[a-z]+)?$", p)
+        if not m:
+            return self._send(404, {"error": "không tìm thấy"})
+        nid, sub = int(m.group(1)), m.group(2)
+        n = store.nas(nid)
+        if not n:
+            return self._send(404, {"error": "không có NAS này"})
+        if sub is None and method == "GET":
+            out = public_nas(n, uptime=store.nas_uptime_pct(24), detail=True)
+            out["events"] = store.events(50, nas_id=nid)
+            return self._send(200, out)
+        if sub is None and method == "PUT":
+            body = self._json()
+            if not body.get("community"):
+                body.pop("community", None)  # để trống = giữ community cũ
+            store.update_nas(nid, clean_nas_input(body, partial=True))
+            nascollector.forget(nid)
+            n = store.nas(nid)
+            if n["enabled"]:
+                pool.submit(poll_nas_one, n)
+            return self._send(200, public_nas(n))
+        if sub is None and method == "DELETE":
+            store.delete_nas(nid)
+            monitor.forget_nas(nid)
+            nascollector.forget(nid)
+            return self._send(200, {"ok": True})
+        if sub == "/history" and method == "GET":
+            hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
+            return self._send(200, store.nas_history(nid, hours))
+        if sub == "/poll" and method == "POST":
+            poll_nas_one(n)
+            return self._send(200, public_nas(store.nas(nid), detail=True))
+        if sub == "/maintenance" and method == "POST":
+            until = self._nas_maint([nid], self._json())
+            return self._send(200, {"ok": True, "maint_until": until})
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def _nas_maint(self, ids, body):
+        minutes = float(body.get("minutes") or 0)
+        until = time.time() + minutes * 60 if minutes > 0 else 0
+        store.set_nas_maintenance(ids, until)
+        for nid in ids:
+            if minutes > 0:
+                hhmm = datetime.fromtimestamp(until, digest.tz).strftime("%H:%M %d/%m")
+                store.add_event(None, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.", nas_id=nid)
+            else:
+                store.add_event(None, "info", "maint", "Tắt bảo trì.", nas_id=nid)
+        return until
+
+    def test_nas(self, body):
+        host = str(body.get("host", "")).strip()
+        if not host:
+            raise ValueError("Chưa nhập địa chỉ")
+        comm = body.get("community") or ""
+        if body.get("id") and not comm:
+            comm = (store.nas(int(body["id"])) or {}).get("community", "")
+        if DEMO:
+            return self._send(200, {"ok": True, "name": "demo-nas", "model": "DS920+", "os": "DSM 7.2.2", "ms": 3})
+        t0 = time.time()
+        res = nascollector.poll_nas({"id": -1, "host": host, "port": int(body.get("port") or 161),
+                                     "community": comm or "public"}, timeout=3)
+        nascollector.forget(-1)
+        if not res["ok"]:
+            return self._send(200, {"ok": False, "error": res["error"]})
+        return self._send(200, {"ok": True, "name": res.get("sys_name"), "model": res.get("model"),
+                                "os": res.get("os"), "disks": len(res.get("disks") or []),
+                                "vendor": res.get("vendor"), "ms": round((time.time() - t0) * 1000)})
 
     # ---------- WireGuard ----------
     def _wg_settings(self):

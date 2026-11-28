@@ -1,5 +1,23 @@
 # Lịch sử phiên bản
 
+## 0.3.0 (29/11/2026)
+
+- **Theo dõi NAS qua SNMP v2c.** Nút **+ NAS** ở trang Tổng quan. Thẻ NAS nằm chung nhóm khách với router, có CPU, RAM, nhiệt độ, thanh dung lượng volume, băng thông, số ổ còn tốt. Trang chi tiết NAS có bảng ổ cứng (trạng thái, sức khoẻ, nhiệt độ, bad sector, tuổi thọ SSD), bảng Storage Pool / Volume, cổng mạng và biểu đồ.
+  - Synology: đọc thêm MIB riêng (ổ, RAID, quạt, nguồn, bản DSM). NAS Linux khác đọc phần chung: CPU, RAM, dung lượng, mạng.
+  - Cảnh báo mới: ổ hỏng hoặc sắp hỏng, mất ổ, RAID suy giảm/hỏng, volume sắp đầy, NAS nóng, ổ nóng, quạt/nguồn lỗi, NAS rớt hoặc khởi động lại. Bảo trì theo khách áp dụng cả NAS.
+  - Bản tin sáng có thêm NAS.
+  - Biến môi trường mới: `NAS_TEMP_ALERT` (60), `DISK_TEMP_ALERT` (55), `VOLUME_ALERT` (90).
+  - Client SNMP tự viết bằng thư viện chuẩn (`app/snmp.py`), dùng GETBULK nên một lần đọc NAS chỉ mất vài chục ms.
+- **Vẽ lại biểu đồ trong trang chi tiết.**
+  - Dải **Online** mới: số ô cố định theo khoảng xem (1 giờ = 60 ô × 1 phút, 24 giờ = 96 ô × 15 phút, 7 ngày = 84 ô × 2 giờ). Ô xám là chưa có số liệu, vàng là có lúc mất, đỏ là mất phần lớn. Phía trên ghi % online, số lần mất kết nối và tổng thời gian mất; phía dưới liệt kê các lần mất (giờ bắt đầu → giờ có lại).
+  - Băng thông vẽ 2 chiều: tải xuống phía trên, tải lên phía dưới trục 0. Dưới biểu đồ có trung bình và cao nhất.
+  - Trục thời gian cố định theo khoảng xem, chỗ mất số liệu để trống thay vì nối liền. Mốc giờ tròn (03:00, 06:00…), qua ngày thì hiện ngày.
+  - Rê chuột (hoặc chạm trên điện thoại) ở một biểu đồ thì mọi biểu đồ cùng hiện đường dọc ở mốc đó, tooltip liệt kê đủ các đường. Chú thích phía trên mỗi biểu đồ hiện giá trị mới nhất, rê chuột thì đổi theo mốc đang chỉ.
+  - Đường ngưỡng cảnh báo (CPU, nhiệt độ, volume đầy) vẽ nét đứt. Biểu đồ nhiệt độ không còn bắt đầu từ 0°C.
+  - Thêm khoảng xem **14 ngày**. Biểu đồ vẽ lại đúng kích thước khi đổi cỡ cửa sổ, chữ không còn bị kéo giãn.
+  - Màu đường đã kiểm tra cho người mù màu, cả nền sáng lẫn nền tối. CPU/RAM đổi sang tím/xanh ngọc, không còn dùng màu đỏ (đỏ để dành cho lỗi).
+- Tab **Router** đổi tên thành **Tổng quan**.
+
 ## 0.2.6 (27/11/2026)
 
 - **Thêm router ở xa qua API-SSL bằng 1 đoạn lệnh.** Dùng cho router khách có IP công cộng (tĩnh hoặc DDNS). Chỉ dán vào router khách, router nhà không phải làm gì. Đoạn lệnh tạo chứng chỉ tự ký (nếu api-ssl chưa có), bật api-ssl, tạo user chỉ đọc với mật khẩu riêng, cho tên DDNS nhà vào address-list `RosPatrol` (IP nhà đổi vẫn vào được), và chỉ thêm rule mở cổng khi router có rule drop ở chain input, đặt ngay trên rule drop đầu tiên. Chạy được cả RouterOS v6.
