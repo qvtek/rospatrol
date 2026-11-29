@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.2 (29/11/2026)
+
+- Bấm nút **Back** của điện thoại (hoặc trình duyệt) sẽ đóng bảng chi tiết router/NAS và các form đang mở, không thoát khỏi trang nữa. Đang mở form Sửa trên bảng chi tiết thì Back lần đầu đóng form, lần hai đóng bảng. Đóng bằng ✕ hoặc Esc thì lịch sử tự lùi theo, nên Back sau đó vẫn hoạt động bình thường.
+
 ## 0.3.1 (29/11/2026)
 
 - Gộp 2 nút **+ NAS** và **+ Thêm router** thành một nút **+ Thêm thiết bị**, bấm vào chọn Router MikroTik hoặc NAS. Trên điện thoại nút ghi gọn **+ Thêm** và nằm cùng hàng ô tìm kiếm, bớt một hàng.

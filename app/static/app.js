@@ -1206,3 +1206,40 @@ async function start() {
   }, 10000);
 }
 start();
+
+// ---------------- nút Back của điện thoại / trình duyệt ----------------
+// Mỗi bảng (chi tiết router/NAS, các form) mở ra thì thêm một mục vào lịch sử trình duyệt.
+// Bấm Back sẽ đóng bảng trên cùng thay vì rời trang. Đóng bằng ✕ / Esc thì tự lùi lịch sử theo.
+(() => {
+  const stack = [];
+  let ignore = 0, pending = 0;
+  const flush = () => { if (pending) { ignore += pending; history.go(-pending); pending = 0; } };
+  const closers = { drawer: () => closeDrawer() };
+  window.addEventListener("popstate", () => {
+    if (ignore > 0) { ignore--; return; }
+    const id = stack.pop();
+    if (!id) return;
+    (closers[id] || (() => $("#" + id).classList.add("hidden")))();
+  });
+  const watch = (el) => {
+    let open = !el.classList.contains("hidden");
+    new MutationObserver(() => {
+      const now = !el.classList.contains("hidden");
+      if (now === open) return;
+      open = now;
+      if (now) {
+        stack.push(el.id);
+        history.pushState({ rpLayer: el.id }, "");
+      } else {
+        const i = stack.lastIndexOf(el.id);
+        if (i < 0) return; // đóng do bấm Back, lịch sử đã lùi rồi
+        if (i === stack.length - 1) {
+          stack.pop();
+          pending++;
+          queueMicrotask(flush);
+        } else stack.splice(i, 1);
+      }
+    }).observe(el, { attributes: true, attributeFilter: ["class"] });
+  };
+  ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });
+})();

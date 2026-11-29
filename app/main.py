@@ -25,7 +25,7 @@ from secretbox import SecretBox
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 CFG = dict(os.environ)
 
