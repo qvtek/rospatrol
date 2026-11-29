@@ -5,13 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RosPatrol</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e5484d'/><path d='M10 23V9h6.5a4.5 4.5 0 0 1 0 9H10m6-0.5L22 23' fill='none' stroke='white' stroke-width='2.8' stroke-linejoin='round' stroke-linecap='round'/></svg>">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RosPatrol">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="login" class="login hidden">
   <form id="loginForm" class="login-box">
     <div class="brand big"><span class="logo"></span><span class="app-name">RosPatrol</span></div>
-    <label>Mật khẩu<input type="password" name="password" autocomplete="current-password" autofocus></label>
+    <label>Tên đăng nhập<input name="username" autocomplete="username" autocapitalize="none" placeholder="quản trị thì để trống"></label>
+    <label>Mật khẩu<input type="password" name="password" autocomplete="current-password"></label>
     <button class="btn primary" type="submit">Đăng nhập</button>
     <p class="err" id="loginErr"></p>
   </form>
@@ -22,28 +30,30 @@
     <div class="brand"><span class="logo"></span><span class="app-name">RosPatrol</span></div>
     <nav class="tabs">
       <button data-tab="routers" class="on">Tổng quan</button>
-      <button data-tab="customers">Khách hàng</button>
+      <button data-tab="customers" class="admin-only">Khách hàng</button>
       <button data-tab="events">Nhật ký</button>
-      <button data-tab="settings">Cài đặt</button>
+      <button data-tab="settings" class="admin-only">Cài đặt</button>
     </nav>
     <div class="top-right">
       <span id="demoTag" class="tag hidden">DEMO</span>
+      <button id="installBtn" class="btn small hidden">Cài app</button>
       <button id="logoutBtn" class="btn ghost small hidden">Thoát</button>
     </div>
   </header>
 
   <main>
+    <div id="techBanner" class="hidden"></div>
     <!-- ROUTER -->
     <section id="tab-routers">
       <div class="summary" id="summary"></div>
       <div class="toolbar">
         <input id="search" type="search" placeholder="Tìm tên, địa điểm, IP…">
-        <select id="custFilter" class="select"><option value="">Tất cả khách</option></select>
+        <select id="custFilter" class="select admin-only"><option value="">Tất cả khách</option></select>
         <div class="seg" id="filter">
           <button data-f="all" class="on">Tất cả</button>
           <button data-f="bad">Có vấn đề</button>
         </div>
-        <div class="menu-wrap add-wrap">
+        <div class="menu-wrap add-wrap admin-only">
           <button class="btn primary" id="addBtn" aria-haspopup="true">+ Thêm<span class="wide-only"> thiết bị</span> ▾</button>
           <div class="menu right hidden" id="addMenu">
             <button data-add="router"><b>Router MikroTik</b><small>Đọc qua RouterOS API</small></button>
@@ -75,7 +85,7 @@
     <section id="tab-events" class="hidden">
       <div class="panel">
         <div class="panel-head"><h2 class="grow">Nhật ký sự kiện</h2>
-          <select id="evCust" class="select"><option value="">Tất cả khách</option></select></div>
+          <select id="evCust" class="select admin-only"><option value="">Tất cả khách</option></select></div>
         <div id="eventList" class="events"></div>
       </div>
     </section>
@@ -93,6 +103,20 @@
           <span id="notifyResult" class="muted small"></span>
         </div>
         <pre class="code hidden" id="digestBox" style="margin-top:12px;white-space:pre-wrap"></pre>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Thông tin KTV hiện cho khách</h2></div>
+        <p class="muted small">Khách đăng nhập bằng tài khoản xem (tạo ở tab <b>Khách hàng → Tài khoản xem</b>) sẽ thấy khung này ở đầu trang, bấm gọi hoặc nhắn Zalo được ngay.</p>
+        <form id="techForm" class="form-grid" autocomplete="off">
+          <label>Tên công ty<input name="company" placeholder="vd Thuận Kim Phát"></label>
+          <label>Tên KTV phụ trách<input name="name"></label>
+          <label>Số điện thoại<input name="phone" inputmode="tel"></label>
+          <label>Số Zalo (để trống = lấy số điện thoại)<input name="zalo" inputmode="tel"></label>
+          <label class="span2">Lời nhắn thêm<input name="note" placeholder="vd Hỗ trợ 7:30–17:00, ngoài giờ nhắn Zalo"></label>
+        </form>
+        <div class="muted small" style="margin:10px 0 6px">Khách sẽ thấy:</div>
+        <div id="techPreview"></div>
+        <div class="row gap wrap" style="margin-top:12px"><button class="btn primary" id="techSave">Lưu</button></div>
       </div>
       <div class="panel">
         <div class="panel-head"><h2>Đường hầm WireGuard</h2></div>
@@ -125,6 +149,18 @@
         </div>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>Router tự gửi số liệu về</h2></div>
+        <p class="muted small">Địa chỉ router khách dùng để gửi số liệu về. Phải mở được từ Internet, nên dùng HTTPS.</p>
+        <form id="pushForm" class="form-grid" autocomplete="off">
+          <label class="span2">Địa chỉ RosPatrol nhìn từ Internet *<input name="public_url" placeholder="vd https://ros.example.com"></label>
+        </form>
+        <div class="row gap wrap" style="margin-top:12px">
+          <button class="btn primary" id="pushSave">Lưu</button>
+          <button class="btn" id="pushFill">Lấy địa chỉ đang mở</button>
+          <span class="muted small" id="pushStatus"></span>
+        </div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>Lệnh tạo user trên router</h2></div>
         <p class="muted small">Dán vào Terminal của từng router (đổi mật khẩu cho trùng ROUTER_PASS). Quyền <b>test</b> để router chạy được lệnh ping thiết bị. Nếu router đang có app khác dùng API thì giữ IP cũ trong <code>address=</code>.</p>
         <pre class="code" id="rosSnippet"></pre>
@@ -143,13 +179,13 @@
         <div class="muted small" id="dSub"></div>
       </div>
       <div class="row gap wrap">
-        <div class="menu-wrap">
+        <div class="menu-wrap admin-only">
           <button class="btn small" id="dMaint">Bảo trì ▾</button>
           <div class="menu hidden" id="maintMenu"></div>
         </div>
         <button class="btn small hidden" id="dWg">Lệnh WireGuard</button>
-        <button class="btn small" id="dPoll">Đọc lại</button>
-        <button class="btn small" id="dEdit">Sửa</button>
+        <button class="btn small admin-only" id="dPoll">Đọc lại</button>
+        <button class="btn small admin-only" id="dEdit">Sửa</button>
         <button class="btn ghost small" data-close>✕</button>
       </div>
     </div>
@@ -163,10 +199,12 @@
   <form class="modal-box" id="routerForm" autocomplete="off">
     <h2 id="mTitle">Thêm router</h2>
     <div class="seg wide" id="connSeg" style="margin-bottom:12px">
-      <button type="button" data-c="direct" class="on">Trong mạng / IP trực tiếp</button>
-      <button type="button" data-c="ssl">Router ở xa (API-SSL)</button>
-      <button type="button" data-c="wireguard">Router ở xa (WireGuard)</button>
+      <button type="button" data-c="direct" class="on">Trong mạng / IP</button>
+      <button type="button" data-c="ssl">Ở xa: API-SSL</button>
+      <button type="button" data-c="wireguard">Ở xa: WireGuard</button>
+      <button type="button" data-c="push">Ở xa: tự gửi về</button>
     </div>
+    <p class="muted small hidden" id="pushHint">Dùng khi router khách không mở được cổng và không muốn dựng WireGuard. Router tự gửi số liệu về RosPatrol mỗi chu kỳ qua HTTPS, chỉ dán <b>một</b> đoạn lệnh vào router khách. Cần RosPatrol mở ra Internet (điền ở tab Cài đặt). Không có bảng cổng mạng và Netwatch; ping thiết bị chỉ báo có/không phản hồi, không có độ trễ.</p>
     <p class="muted small hidden" id="sslHint">Dùng khi router khách có IP công cộng (tĩnh hoặc DDNS) và vào được cổng 8729 từ ngoài. App tạo mật khẩu riêng rồi đưa <b>một</b> đoạn lệnh dán vào router khách, router nhà không phải làm gì. Chạy được cả RouterOS v6. Router nằm sau NAT nhà mạng thì dùng WireGuard.</p>
     <p class="muted small hidden" id="wgHint">App tự chọn IP đường hầm, tự tạo khoá và mật khẩu riêng, rồi đưa 2 đoạn lệnh để dán: một vào router này, một vào router trung tâm.</p>
     <div class="form-grid">
@@ -221,6 +259,31 @@
       <button type="submit" class="btn primary">Lưu</button>
     </div>
   </form>
+</div>
+
+<!-- tài khoản xem của khách -->
+<div id="viewModal" class="modal hidden">
+  <div class="drawer-bg" data-vclose></div>
+  <div class="modal-box">
+    <h2 id="vTitle">Tài khoản xem</h2>
+    <p class="muted small">Khách đăng nhập bằng tài khoản này chỉ thấy router và NAS của mình, không sửa được gì, không thấy địa chỉ IP quản trị hay ghi chú nội bộ. Cần đặt <code>ROSPATROL_PASSWORD</code> cho tài khoản quản trị trước.</p>
+    <div id="vList" class="v-list"></div>
+    <form id="viewerForm" class="form-grid" autocomplete="off" style="margin-top:14px">
+      <label>Tên đăng nhập<input name="username" autocapitalize="none" required></label>
+      <label>Mật khẩu (để trống = tự tạo)<input name="password" autocomplete="new-password"></label>
+    </form>
+    <p class="err" id="vErr"></p>
+    <div class="panel creds hidden" id="vCreds">
+      <div class="muted small">Gửi cho khách (mật khẩu chỉ hiện lần này):</div>
+      <pre class="code" id="vCredsText"></pre>
+      <button type="button" class="btn small" id="vCopy">Chép</button>
+    </div>
+    <div class="modal-foot">
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-vclose>Đóng</button>
+      <button type="submit" form="viewerForm" class="btn primary">Tạo tài khoản</button>
+    </div>
+  </div>
 </div>
 
 <!-- form khách hàng -->

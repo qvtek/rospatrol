@@ -51,6 +51,7 @@ const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.r
 const inMaint = (r) => (r.maint_until || 0) > now();
 const custName = (id) => S.customers.find((c) => c.id === id)?.name;
 const isNas = (x) => x?._kind === "nas";
+const isViewer = () => S.info.role === "viewer";
 const items = () => [...S.routers, ...S.nas];
 function fmtSize(b) {
   if (b == null) return "–";
@@ -148,7 +149,7 @@ function cardHTML(r, showCust) {
   const up24 = r.uptime_24h == null ? "–" : r.uptime_24h.toFixed(r.uptime_24h >= 99.95 ? 0 : 1) + "%";
   const badges = [];
   if (inMaint(r)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>`);
-  if (!r.alerts) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
+  if (!r.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
   if (r.targets_total) {
     const unk = st.status !== "online";
     const ok = r.targets_total - (r.targets_down || 0);
@@ -156,6 +157,7 @@ function cardHTML(r, showCust) {
   }
   if (r.via === "wireguard") badges.push(`<span class="badge">WireGuard</span>`);
   if (r.via === "ssl") badges.push(`<span class="badge">API-SSL</span>`);
+  if (r.via === "push") badges.push(`<span class="badge">Tự gửi về</span>`);
   if (d.fw_upgrade) badges.push(`<span class="badge warn">Firmware cũ</span>`);
   if (r.password_error) badges.push(`<span class="badge bad">Lỗi giải mã mật khẩu</span>`);
   return `<article class="card s-${si.cls}" data-id="${r.id}" data-kind="router">
@@ -194,7 +196,7 @@ function nasCardHTML(n, showCust) {
   const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
   const badges = [`<span class="badge kind">NAS</span>`];
   if (inMaint(n)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>`);
-  if (!n.alerts) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
+  if (!n.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
   const flags = st.status === "online" ? st.flags || [] : [];
   const raidBad = flags.filter((f) => /^(Storage Pool|Volume|Pool|RAID)/i.test(f.text) && f.level === "down").length;
   const diskBad = flags.filter((f) => f.text.startsWith("Ổ ") || f.text.startsWith("Không thấy ổ")).length;
@@ -352,6 +354,7 @@ function renderCustomers() {
       <div class="row gap wrap" style="margin-top:10px">
         <button class="btn small" data-act="view">Xem thiết bị</button>
         <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
+        <button class="btn small" data-act="viewers">Tài khoản xem</button>
         <button class="btn small ghost" data-act="edit">Sửa</button>
       </div>
     </article>`;
@@ -364,6 +367,7 @@ $("#custList").onclick = async (e) => {
   const id = +b.closest(".cust").dataset.id;
   const c = S.customers.find((x) => x.id === id);
   if (b.dataset.act === "edit") openCustForm(c);
+  if (b.dataset.act === "viewers") openViewers(c);
   if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); renderGroups(); }
   if (b.dataset.act === "maint") {
     const on = items().some((r) => r.customer_id === id && inMaint(r));
@@ -554,8 +558,9 @@ function targetsHTML(r) {
   const body = rows || nwRows
     ? `<div class="tbl-wrap"><table><thead><tr><th>Tên</th><th>Địa chỉ</th><th class="r">Độ trễ</th><th class="r">Mất gói</th><th>Trạng thái</th></tr></thead><tbody>${rows}${nwRows}</tbody></table></div>`
     : `<p class="muted small">Chưa có. Thêm camera, đầu ghi, AP… để router ping mỗi chu kỳ và báo khi thiết bị rớt. Thêm "Đường Internet" để kiểm tra từng line WAN. Mục <b>Netwatch</b> đã cấu hình sẵn trên router cũng tự hiện ở đây.</p>`;
+  if (isViewer() && !(rows || nwRows)) return "";
   return `<div class="panel"><div class="panel-head"><h2 class="grow">Thiết bị & đường WAN</h2>
-    <button class="btn small" id="addTarget">+ Thêm</button></div>${body}</div>`;
+    <button class="btn small admin-only" id="addTarget">+ Thêm</button></div>${body}</div>`;
 }
 
 async function refreshDrawer(full, chartsOnly) {
@@ -586,10 +591,10 @@ async function refreshDrawer(full, chartsOnly) {
   if (chartsOnly) return;
   const st = r.state || {}, d = st.data || {}, si = statusInfo(r);
   $("#dTitle").innerHTML = `${esc(r.name)} <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(r) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>` : ""}`;
-  $("#dSub").textContent = [custName(r.customer_id), r.site, r.host + ":" + r.port, d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
+  $("#dSub").textContent = [custName(r.customer_id), r.site, r.host ? r.host + ":" + r.port : "", d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
   $("#dMaint").textContent = inMaint(r) ? "Đang bảo trì ▾" : "Bảo trì ▾";
-  $("#dWg").classList.toggle("hidden", !["wireguard", "ssl"].includes(r.conn_type));
-  $("#dWg").textContent = r.conn_type === "ssl" ? "Lệnh API-SSL" : "Lệnh WireGuard";
+  $("#dWg").classList.toggle("hidden", !["wireguard", "ssl", "push"].includes(r.conn_type) || isViewer());
+  $("#dWg").textContent = { ssl: "Lệnh API-SSL", push: "Lệnh tự gửi", wireguard: "Lệnh WireGuard" }[r.conn_type] || "";
 
   const info = [
     ["Model", d.model], ["RouterOS", d.version], ["Firmware", d.firmware ? d.firmware + (d.fw_upgrade ? ` (nên nâng lên ${d.fw_upgrade})` : "") : null], ["Serial", d.serial],
@@ -615,8 +620,10 @@ async function refreshDrawer(full, chartsOnly) {
       <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
       ${r.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(r.notes)}</div></div>` : ""}`;
   $("#dTargets").innerHTML = targetsHTML(r);
-  $("#addTarget").onclick = () => openTargetForm();
-  $$("#dTargets tr[data-tid]").forEach((tr) => tr.onclick = () => openTargetForm(r.targets.find((t) => t.id === +tr.dataset.tid)));
+  if (!isViewer()) {
+    $("#addTarget").onclick = () => openTargetForm();
+    $$("#dTargets tr[data-tid]").forEach((tr) => tr.onclick = () => openTargetForm(r.targets.find((t) => t.id === +tr.dataset.tid)));
+  }
   $("#ifCount").textContent = `${ifs.length} cổng`;
   $("#ifTable").innerHTML = ifs.length
     ? `<table><thead><tr><th>Tên</th><th>Ghi chú</th><th>Loại</th><th class="r">↓ Vào</th><th class="r">↑ Ra</th><th class="r">Lần rớt</th></tr></thead><tbody>${ifRows}</tbody></table>`
@@ -660,7 +667,7 @@ async function refreshNas(full, chartsOnly) {
   if (chartsOnly) return;
   const st = n.state || {}, d = st.data || {}, si = statusInfo(n);
   $("#dTitle").innerHTML = `${esc(n.name)} <span class="badge kind">NAS</span> <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(n) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>` : ""}`;
-  $("#dSub").textContent = [custName(n.customer_id), n.site, `${n.host}:${n.port} (SNMP)`, d.sys_name && d.sys_name !== n.name ? "tên: " + d.sys_name : ""].filter(Boolean).join(" · ");
+  $("#dSub").textContent = [custName(n.customer_id), n.site, n.host ? `${n.host}:${n.port} (SNMP)` : "", d.sys_name && d.sys_name !== n.name ? "tên: " + d.sys_name : ""].filter(Boolean).join(" · ");
   $("#dMaint").textContent = inMaint(n) ? "Đang bảo trì ▾" : "Bảo trì ▾";
   $("#dWg").classList.add("hidden");
 
@@ -808,16 +815,26 @@ $("#tDelete").onclick = async () => {
 function setConn(c) {
   S.conn = c;
   $$("#connSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === c));
-  const wg = c === "wireguard", ssl = c === "ssl";
+  const wg = c === "wireguard", ssl = c === "ssl", push = c === "push";
   $$("#routerForm .c-direct").forEach((el) => el.classList.toggle("hidden", c !== "direct"));
   $$("#routerForm .c-wg").forEach((el) => el.classList.toggle("hidden", !wg));
-  $$("#routerForm .c-host").forEach((el) => el.classList.toggle("hidden", wg));
+  $$("#routerForm .c-host").forEach((el) => el.classList.toggle("hidden", wg || push));
   $("#wgHint").classList.toggle("hidden", !wg);
   $("#sslHint").classList.toggle("hidden", !ssl);
+  $("#pushHint").classList.toggle("hidden", !push || !!S.editing);
   $("#hostLabel").textContent = ssl ? "IP công cộng hoặc DDNS của router khách *" : "Địa chỉ (IP hoặc tên miền) *";
   $("#routerForm").elements.host.placeholder = ssl ? "vd 113.161.35.237 hoặc xxxx.sn.mynetname.net" : "10.11.12.101";
-  $("#routerForm").elements.host.required = !wg;
-  $("#mSubmit").textContent = c === "direct" ? "Lưu" : "Tạo lệnh";
+  $("#routerForm").elements.host.required = !wg && !push;
+  $("#routerForm").elements.wan_iface.placeholder = push ? "vd pppoe-out1; để trống = tự dò (đổi thì phải tạo lại lệnh)" : "để trống = tự dò theo route mặc định";
+  $("#mSubmit").textContent = c === "direct" || S.editing ? "Lưu" : "Tạo lệnh";
+  if (push && !S.editing) {
+    api("GET", "/api/push/settings").then((d) => {
+      if (d.missing.length) {
+        $("#testResult").className = "test-line bad";
+        $("#testResult").textContent = "Chưa điền " + d.missing.join(", ") + ". Vào tab Cài đặt, mục Router tự gửi số liệu về.";
+      }
+    }).catch(() => {});
+  }
   $("#testResult").textContent = "";
   if (ssl) {
     api("GET", "/api/ssl/settings").then((d) => {
@@ -846,7 +863,7 @@ function openForm(r) {
   $("#mTitle").textContent = r ? `Sửa ${r.name}` : "Thêm router";
   $("#mDelete").classList.toggle("hidden", !r);
   $("#connSeg").classList.toggle("hidden", !!r);
-  setConn("direct");
+  setConn(r?.conn_type === "push" ? "push" : "direct");
   $("#testResult").textContent = "";
   $("#testResult").className = "test-line";
   $("#fCustomer").innerHTML = `<option value="">— Không gán —</option>` + S.customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
@@ -877,15 +894,20 @@ function showWg(res) {
   const r = res.router;
   const ssl = !res.hub_script;
   S.wgRouterId = r.id;
-  $("#wgTitle").textContent = ssl ? `Thêm ${r.name} qua API-SSL` : `Đưa ${r.name} về qua WireGuard`;
+  S.wgPush = !!res.push;
+  $("#wgTitle").textContent = res.push ? `Thêm ${r.name}: router tự gửi về` : ssl ? `Thêm ${r.name} qua API-SSL` : `Đưa ${r.name} về qua WireGuard`;
   $("#wgName").textContent = r.name;
-  $("#wgInfo").textContent = ssl
+  $("#wgInfo").textContent = res.push
+    ? `Router chạy script rospatrol-push mỗi ${S.info.poll_interval} giây, gửi số liệu về RosPatrol qua HTTPS. Không cần mở cổng, router nhà không cần dán gì.`
+    : ssl
     ? `Địa chỉ: ${r.host}:${r.port} · User API: ${r.username} (mật khẩu riêng, đã lưu trong app). Router nhà không cần dán gì.`
     : `IP đường hầm: ${res.tunnel_ip} · User API: ${r.username} (mật khẩu riêng, đã lưu trong app)`;
   $("#wgRemote").textContent = res.remote_script;
   $("#wgHub").textContent = res.hub_script || "";
   $("#wgStep2").classList.toggle("hidden", ssl);
-  $("#wgNote").innerHTML = ssl
+  $("#wgNote").innerHTML = res.push
+    ? "Đoạn lệnh có mã riêng của router, ai có mã này là gửi số liệu giả được, nên chỉ hiện một lần. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh tự gửi</b> để tạo mã mới (mã cũ hết dùng được). Dán lại nhiều lần cũng không sao, lệnh tự xoá bản cũ."
+    : ssl
     ? "Đoạn lệnh có mật khẩu riêng nên chỉ hiện một lần. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh API-SSL</b> để tạo lại. Router đặt sau modem nhà mạng thì phải mở cổng 8729 trên modem về router. Dán lại nhiều lần cũng không sao."
     : "Đoạn lệnh có khoá riêng của router nên chỉ hiện một lần, app không lưu lại. Lỡ đóng mà chưa dán thì mở router → <b>Lệnh WireGuard</b> để tạo lại (khoá cũ sẽ hết dùng được). Dán lại nhiều lần cũng không sao.";
   $("#wgResult").textContent = "";
@@ -927,6 +949,7 @@ $("#wgCheck").onclick = async (e) => {
     const st = r.state || {};
     if (st.status === "online") { out.className = "test-line ok"; out.textContent = `✓ Kết nối được: ${st.data?.model || ""} · RouterOS ${st.data?.version || ""}`; }
     else if (/not allowed to login from this address/.test(st.error || "")) { out.className = "test-line bad"; out.textContent = "✗ User API trên router đang bị giới hạn địa chỉ đăng nhập (System > Users, cột Allowed Address). Dán lại lệnh mới hoặc xoá giới hạn đó."; }
+    else if (S.wgPush) { out.className = "test-line bad"; out.textContent = "✗ Chưa nhận được số liệu. Kiểm tra đã dán lệnh chưa, router có ra Internet và mở được địa chỉ RosPatrol không (thử /tool fetch url=... trên router)."; }
     else { out.className = "test-line bad"; out.textContent = "✗ Chưa kết nối được: " + (st.error || "chờ thêm chút rồi thử lại") + (S.openRouter?.conn_type === "ssl" || $("#wgStep2").classList.contains("hidden")
       ? ". Kiểm tra đã dán lệnh chưa, router có IP công cộng không, modem trước router đã mở cổng 8729 chưa."
       : ". Kiểm tra đã dán đủ 2 đoạn chưa, và router ở xa có ra Internet không."); }
@@ -935,6 +958,11 @@ $("#wgCheck").onclick = async (e) => {
   loadOverview();
 };
 $("#dWg").onclick = async () => {
+  if (S.openRouter?.conn_type === "push") {
+    if (!confirm("Tạo mã mới cho router này? Phải dán lại đoạn lệnh, mã cũ sẽ hết dùng được.")) return;
+    try { showWg(await api("POST", `/api/push/routers/${S.open}`)); } catch (err) { toast(err.message); }
+    return;
+  }
   const ssl = S.openRouter?.conn_type === "ssl";
   if (!confirm(ssl ? "Tạo mật khẩu mới cho router này? Phải dán lại đoạn lệnh, mật khẩu cũ sẽ hết dùng được."
     : "Tạo khoá và mật khẩu mới cho router này? Phải dán lại cả 2 đoạn lệnh, khoá cũ sẽ hết dùng được.")) return;
@@ -977,6 +1005,24 @@ $("#sslSave").onclick = async (e) => {
   e.target.disabled = true;
   try { sslStatus(await api("PUT", "/api/ssl/settings", { home_addr: $("#sslForm").elements.home_addr.value.trim() })); toast("Đã lưu"); }
   catch (err) { $("#sslStatus").textContent = err.message; }
+  e.target.disabled = false;
+};
+
+async function loadPushSettings() {
+  try {
+    const d = await api("GET", "/api/push/settings");
+    $("#pushForm").elements.public_url.value = d.settings.public_url || "";
+    $("#pushStatus").textContent = d.missing.length ? "Chưa điền" : "Sẵn sàng.";
+  } catch (e) { console.warn(e); }
+}
+$("#pushFill").onclick = () => { $("#pushForm").elements.public_url.value = location.origin; };
+$("#pushSave").onclick = async (e) => {
+  e.target.disabled = true;
+  try {
+    const d = await api("PUT", "/api/push/settings", { public_url: $("#pushForm").elements.public_url.value.trim() });
+    $("#pushStatus").textContent = d.missing.length ? "Chưa điền" : "Sẵn sàng.";
+    toast("Đã lưu");
+  } catch (err) { $("#pushStatus").textContent = err.message; }
   e.target.disabled = false;
 };
 
@@ -1070,6 +1116,98 @@ function renderSettings() {
 /ip service set api disabled=no port=8728 address=IP_MAY_CHAY_ROSPATROL/32`;
 }
 
+// ---------------- tài khoản xem cho khách ----------------
+function techBannerHTML(t, customer) {
+  if (!t || !(t.company || t.name || t.phone)) return "";
+  const tel = (t.phone || "").replace(/[^\d+]/g, "");
+  const zalo = (t.zalo || t.phone || "").replace(/[^\d]/g, "");
+  return `<div class="tech-banner">
+    <div class="tb-main">${t.company ? `<b>${esc(t.company)}</b> lắp đặt và theo dõi hệ thống` : "Hệ thống được theo dõi"}${customer ? ` của <b>${esc(customer)}</b>` : ""}.</div>
+    ${t.name || t.phone ? `<div class="tb-line"><span>Cần hỗ trợ liên hệ${t.name ? ` KTV <b>${esc(t.name)}</b>` : ""}:</span>
+      ${tel ? `<a class="btn small" href="tel:${esc(tel)}">Gọi ${esc(t.phone)}</a>` : ""}
+      ${zalo ? `<a class="btn small" href="https://zalo.me/${esc(zalo)}" target="_blank" rel="noopener">Zalo</a>` : ""}</div>` : ""}
+    ${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}
+  </div>`;
+}
+function renderTechBanner() {
+  const box = $("#techBanner");
+  box.innerHTML = isViewer() ? techBannerHTML(S.info.tech, S.info.customer) : "";
+  box.classList.toggle("hidden", !box.innerHTML);
+}
+
+async function openViewers(c) {
+  S.viewCust = c;
+  $("#vTitle").textContent = `Tài khoản xem · ${c.name}`;
+  $("#vCreds").classList.add("hidden");
+  $("#vErr").textContent = "";
+  const f = $("#viewerForm");
+  f.reset();
+  f.elements.username.value = slugify(c.name);
+  $("#viewModal").classList.remove("hidden");
+  await loadViewers();
+}
+function slugify(s) {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "").slice(0, 20) || "khach";
+}
+async function loadViewers() {
+  const list = await api("GET", `/api/viewers?customer=${S.viewCust.id}`);
+  $("#vList").innerHTML = list.length ? list.map((v) => `<div class="v-row" data-id="${v.id}">
+      <div class="grow"><b>${esc(v.username)}</b>${v.enabled ? "" : ` <span class="badge">Đã khoá</span>`}
+        <div class="muted small">${v.last_login ? "Vào lần cuối " + fmtAgo(v.last_login) : "Chưa đăng nhập lần nào"}</div></div>
+      <button class="btn small" data-vact="reset">Đặt lại mật khẩu</button>
+      <button class="btn small" data-vact="toggle">${v.enabled ? "Khoá" : "Mở khoá"}</button>
+      <button class="btn small danger ghost" data-vact="del">Xoá</button></div>`).join("")
+    : `<p class="muted small">Khách này chưa có tài khoản xem.</p>`;
+}
+function showCreds(user, pw) {
+  const txt = `Xem tình trạng mạng tại: ${location.origin}\nTên đăng nhập: ${user}\nMật khẩu: ${pw}`;
+  $("#vCredsText").textContent = txt;
+  $("#vCreds").classList.remove("hidden");
+}
+$("#vCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#vCredsText").textContent); toast("Đã chép, dán vào Zalo gửi khách"); }
+  catch { toast("Không chép được, bấm giữ để chép tay"); }
+};
+$("#viewerForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("#vErr").textContent = "";
+  try {
+    const r = await api("POST", "/api/viewers", { username: e.target.username.value, password: e.target.password.value, customer_id: S.viewCust.id });
+    showCreds(r.username, r.password);
+    e.target.password.value = "";
+    loadViewers();
+  } catch (err) { $("#vErr").textContent = err.message; }
+};
+$("#vList").onclick = async (e) => {
+  const b = e.target.closest("[data-vact]");
+  if (!b) return;
+  const row = b.closest(".v-row"), id = +row.dataset.id, name = row.querySelector("b").textContent;
+  try {
+    if (b.dataset.vact === "reset") {
+      if (!confirm(`Tạo mật khẩu mới cho ${name}? Mật khẩu cũ sẽ hết dùng được.`)) return;
+      const r = await api("PUT", `/api/viewers/${id}`, { reset_password: true });
+      showCreds(r.username, r.password);
+    }
+    if (b.dataset.vact === "toggle") await api("PUT", `/api/viewers/${id}`, { enabled: b.textContent !== "Khoá" });
+    if (b.dataset.vact === "del") { if (!confirm(`Xoá tài khoản ${name}?`)) return; await api("DELETE", `/api/viewers/${id}`); }
+    loadViewers();
+  } catch (err) { toast(err.message); }
+};
+$$("[data-vclose]").forEach((b) => b.onclick = () => $("#viewModal").classList.add("hidden"));
+
+async function loadTech() {
+  const t = await api("GET", "/api/tech");
+  const f = $("#techForm");
+  for (const k of ["company", "name", "phone", "zalo", "note"]) f.elements[k].value = t[k] || "";
+  $("#techPreview").innerHTML = techBannerHTML(t, "Tên khách") || `<p class="muted small">Chưa điền, khách sẽ không thấy khung liên hệ.</p>`;
+}
+$("#techSave").onclick = async () => {
+  const f = $("#techForm"), o = {};
+  for (const k of ["company", "name", "phone", "zalo", "note"]) o[k] = f.elements[k].value;
+  try { await api("PUT", "/api/tech", o); toast("Đã lưu"); loadTech(); } catch (err) { toast(err.message); }
+};
+
 // ---------------- đăng nhập ----------------
 function showLogin() {
   $("#app").classList.add("hidden");
@@ -1078,7 +1216,7 @@ function showLogin() {
 $("#loginForm").onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await api("POST", "/api/login", { password: e.target.password.value });
+    await api("POST", "/api/login", { username: e.target.username.value, password: e.target.password.value });
     $("#login").classList.add("hidden");
     start();
   } catch (err) { $("#loginErr").textContent = err.message; }
@@ -1090,7 +1228,7 @@ function setTab(t) {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
   if (t === "events") loadEvents();
-  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); }
+  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); }
   if (t === "customers") renderCustomers();
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
@@ -1116,7 +1254,7 @@ $$("[data-close]").forEach((b) => b.onclick = closeDrawer);
 $$("[data-mclose]").forEach((b) => b.onclick = closeForm);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal"].find((s) => !$(s).classList.contains("hidden"));
+  const open = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal"].find((s) => !$(s).classList.contains("hidden"));
   if (open) $(open).classList.add("hidden"); else closeDrawer();
 });
 $("#dPoll").onclick = async (e) => {
@@ -1140,9 +1278,9 @@ $("#mTest").onclick = async (e) => {
 $("#routerForm").onsubmit = async (e) => {
   e.preventDefault();
   const data = formData();
-  if (!S.editing && (S.conn === "wireguard" || S.conn === "ssl")) {
+  if (!S.editing && ["wireguard", "ssl", "push"].includes(S.conn)) {
     try {
-      const res = await api("POST", S.conn === "ssl" ? "/api/ssl/routers" : "/api/wg/routers", data);
+      const res = await api("POST", `/api/${{ ssl: "ssl", wireguard: "wg", push: "push" }[S.conn]}/routers`, data);
       closeForm();
       showWg(res);
       loadOverview();
@@ -1195,12 +1333,14 @@ async function start() {
   $("#app").classList.remove("hidden");
   $("#demoTag").classList.toggle("hidden", !S.info.demo);
   $("#logoutBtn").classList.toggle("hidden", !S.info.auth);
+  document.body.classList.toggle("viewer", isViewer());
+  renderTechBanner();
   await loadOverview();
   clearInterval(timer);
   timer = setInterval(() => {
     if (document.hidden) return;
     loadOverview();
-    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal"].some((s) => !$(s).classList.contains("hidden"));
+    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal"].some((s) => !$(s).classList.contains("hidden"));
     if (S.open && !modalOpen) refreshDrawer();
     if (S.tab === "events") loadEvents();
   }, 10000);
@@ -1241,5 +1381,22 @@ start();
       }
     }).observe(el, { attributes: true, attributeFilter: ["class"] });
   };
-  ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });
+  ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal", "viewModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });
 })();
+
+// ---------------- cài lên điện thoại như app (PWA) ----------------
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installEvt = e;
+  $("#installBtn").classList.remove("hidden");
+});
+$("#installBtn").onclick = async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice;
+  installEvt = null;
+  $("#installBtn").classList.add("hidden");
+};
+window.addEventListener("appinstalled", () => $("#installBtn").classList.add("hidden"));

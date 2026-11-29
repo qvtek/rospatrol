@@ -1,5 +1,13 @@
 # Lịch sử phiên bản
 
+## 0.3.3 (29/11/2026)
+
+- **Tài khoản chỉ xem cho khách.** Tab Khách hàng → **Tài khoản xem**: tạo tên đăng nhập, mật khẩu tự tạo, nút **Chép** ra sẵn đoạn gửi khách qua Zalo. Đặt lại mật khẩu, khoá, xoá được. Khách đăng nhập chỉ thấy router và NAS của mình (thẻ, chi tiết, lịch sử, nhật ký), không có nút sửa, bảo trì, thêm; không thấy địa chỉ IP quản trị, user API, ghi chú nội bộ. Đổi mật khẩu hoặc khoá là phiên cũ của khách hết hiệu lực.
+- **Banner thông tin KTV.** Tab Cài đặt → **Thông tin KTV hiện cho khách**: tên công ty, KTV phụ trách, số điện thoại, Zalo, lời nhắn. Khách thấy ở đầu trang với nút Gọi và Zalo.
+- Trang đăng nhập có thêm ô **Tên đăng nhập**. Quản trị để trống (hoặc gõ `admin`) như cũ.
+- **Cài lên điện thoại như app (PWA).** Có icon, mở toàn màn hình không thanh địa chỉ. Chrome Android hiện nút **Cài app** ở góc trên. Số liệu vẫn luôn lấy mới từ máy chủ, chỉ phần giao diện được lưu để mở nhanh khi mạng chập chờn.
+- **Router tự gửi số liệu về.** Kiểu kết nối thứ tư khi thêm router: **Ở xa: tự gửi về**. Dán một đoạn lệnh vào router khách, router chạy script `rospatrol-push` theo lịch và gửi CPU, RAM, nhiệt độ, uptime, băng thông WAN, IP công cộng, DHCP, Wi-Fi, firmware về qua HTTPS. Ping thiết bị vẫn chạy (chỉ có/không phản hồi). Quá 2,5 chu kỳ không nhận được gì thì tính là lỗi. Cần điền địa chỉ RosPatrol nhìn từ Internet ở tab Cài đặt.
+
 ## 0.3.2 (29/11/2026)
 
 - Bấm nút **Back** của điện thoại (hoặc trình duyệt) sẽ đóng bảng chi tiết router/NAS và các form đang mở, không thoát khỏi trang nữa. Đang mở form Sửa trên bảng chi tiết thì Back lần đầu đóng form, lần hai đóng bảng. Đóng bằng ✕ hoặc Esc thì lịch sử tự lùi theo, nên Back sau đó vẫn hoạt động bình thường.

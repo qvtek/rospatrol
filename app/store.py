@@ -76,6 +76,15 @@ CREATE TABLE IF NOT EXISTS nas_samples (
     rx_bps REAL, tx_bps REAL, vol_pct REAL, disk_temp REAL
 );
 CREATE INDEX IF NOT EXISTS idx_nas_samples ON nas_samples(nas_id, ts);
+CREATE TABLE IF NOT EXISTS viewers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    pw_hash TEXT NOT NULL,
+    customer_id INTEGER NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    created REAL,
+    last_login REAL DEFAULT 0
+);
 """
 
 # cột thêm sau v0.1: (bảng, cột, kiểu)
@@ -86,10 +95,11 @@ MIGRATIONS = [
     ("routers", "conn_type", "TEXT DEFAULT 'direct'"),
     ("routers", "wg_pubkey", "TEXT DEFAULT ''"),
     ("events", "nas_id", "INTEGER"),
+    ("routers", "push_token", "TEXT DEFAULT ''"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
-                 "site", "notes", "enabled", "alerts", "customer_id", "conn_type", "wg_pubkey"]
+                 "site", "notes", "enabled", "alerts", "customer_id", "conn_type", "wg_pubkey", "push_token"]
 CUSTOMER_FIELDS = ["name", "contact", "phone", "notes", "tg_chat"]
 NAS_FIELDS = ["name", "host", "port", "community", "site", "notes", "customer_id", "enabled", "alerts"]
 TARGET_FIELDS = ["router_id", "name", "address", "kind", "interface", "routing_table", "enabled", "alerts"]
@@ -173,6 +183,7 @@ class Store:
         with self.lock:
             self.db.execute("UPDATE routers SET customer_id=NULL WHERE customer_id=?", (cid,))
             self.db.execute("UPDATE nas SET customer_id=NULL WHERE customer_id=?", (cid,))
+            self.db.execute("DELETE FROM viewers WHERE customer_id=?", (cid,))
             self.db.execute("DELETE FROM customers WHERE id=?", (cid,))
             self.db.commit()
 
@@ -364,6 +375,38 @@ class Store:
         rows = self._q("""SELECT nas_id, SUM(1-online) AS bad, COUNT(*) AS n
                           FROM nas_samples WHERE ts>=? GROUP BY nas_id""", (since,)).fetchall()
         return {r["nas_id"]: (r["bad"] or 0, r["n"]) for r in rows}
+
+    # ---------- tài khoản chỉ xem ----------
+    def viewers(self, customer_id=None):
+        sql = "SELECT id, username, customer_id, enabled, created, last_login FROM viewers"
+        args = ()
+        if customer_id:
+            sql += " WHERE customer_id=?"
+            args = (customer_id,)
+        return [dict(r) for r in self._q(sql + " ORDER BY username COLLATE NOCASE", args).fetchall()]
+
+    def viewer(self, vid=None, username=None):
+        if username is not None:
+            r = self._q("SELECT * FROM viewers WHERE username=?", (username,)).fetchone()
+        else:
+            r = self._q("SELECT * FROM viewers WHERE id=?", (vid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_viewer(self, username, pw_hash, customer_id):
+        with self.lock:
+            cur = self.db.execute("INSERT INTO viewers (username, pw_hash, customer_id, created) VALUES (?,?,?,?)",
+                                  (username, pw_hash, customer_id, time.time()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def update_viewer(self, vid, **kw):
+        cols = [k for k in kw if k in ("pw_hash", "enabled", "last_login")]
+        if cols:
+            self._q(f"UPDATE viewers SET {', '.join(c + '=?' for c in cols)} WHERE id=?",
+                    tuple(kw[c] for c in cols) + (vid,), commit=True)
+
+    def delete_viewer(self, vid):
+        self._q("DELETE FROM viewers WHERE id=?", (vid,), commit=True)
 
     # ---------- nhật ký ----------
     def add_event(self, rid, level, kind, message, ts=None, target_id=None, nas_id=None):

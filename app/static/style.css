@@ -478,3 +478,15 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
   .toolbar .select { order: 2; }
   .toolbar .seg { order: 3; }
 }
+
+/* ---------- 0.3.3: tài khoản xem, banner KTV ---------- */
+body.viewer .admin-only { display: none !important; }
+.tech-banner { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--rx); border-radius: 12px;
+  padding: 12px 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
+.tb-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tech-banner a.btn { text-decoration: none; }
+.v-list { display: flex; flex-direction: column; gap: 8px; }
+.v-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.creds pre { margin: 6px 0 8px; white-space: pre-wrap; }
+#connSeg { flex-wrap: wrap; }
+@media (max-width: 760px) { #connSeg button { flex: 1 1 45%; } }

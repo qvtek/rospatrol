@@ -1,6 +1,7 @@
 """RosPatrol - giám sát router MikroTik (RouterOS). Chạy: python main.py"""
 import hashlib
 import hmac
+import secrets
 import ipaddress
 import json
 import mimetypes
@@ -16,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 import collector
 import nascollector
+import pushmode
 import sslsetup
 import wireguard
 from alerts import Monitor, Notifier
@@ -25,7 +27,7 @@ from secretbox import SecretBox
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 CFG = dict(os.environ)
 
@@ -72,7 +74,23 @@ pool = ThreadPoolExecutor(max_workers=int(CFG.get("WORKERS", 8)))
 _poll_locks = {}
 
 
+_push_last = {}  # router id -> lúc nhận gói cuối
+_started = time.time()
+
+
+def check_push(router):
+    """Router tự gửi về: quá 2,5 chu kỳ không nhận được gói nào thì tính là một lần đọc lỗi."""
+    last = _push_last.get(router["id"], _started)
+    if time.time() - last > POLL_INTERVAL * 2.5:
+        res = {"ok": False, "ts": time.time(),
+               "error": f"không nhận được số liệu router gửi về ({int(time.time() - last)} giây)"}
+        store.add_sample(router["id"], res)
+        monitor.process(router, res)
+
+
 def poll_one(router):
+    if router.get("conn_type") == "push":
+        return
     lock = _poll_locks.setdefault(router["id"], threading.Lock())
     if not lock.acquire(blocking=False):
         return
@@ -119,7 +137,10 @@ def poller():
     while True:
         start = time.time()
         for r in store.routers(only_enabled=True):
-            pool.submit(poll_one, r)
+            if r.get("conn_type") == "push":
+                check_push(r)
+            else:
+                pool.submit(poll_one, r)
         for n in store.nas_list(only_enabled=True):
             pool.submit(poll_nas_one, n)
         if start - last_cleanup > 3600:
@@ -134,6 +155,44 @@ def _token():
 
 
 _login_fails = {}  # ip -> (số lần sai, khoá tới lúc)
+
+
+def _session_secret():
+    sec = store.meta("session_secret")
+    if not sec:
+        sec = secrets.token_hex(32)
+        store.set_meta("session_secret", sec)
+    return sec.encode()
+
+
+def hash_pw(pw, salt=None, n=200_000):
+    salt = salt or secrets.token_hex(8)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), n).hex()
+    return f"pbkdf2${n}${salt}${h}"
+
+
+def check_pw(pw, stored):
+    try:
+        _alg, n, salt, h = stored.split("$")
+        return hmac.compare_digest(hash_pw(pw, salt, int(n)), stored)
+    except ValueError:
+        return False
+
+
+def viewer_cookie(v):
+    """Cookie tài khoản xem: đổi mật khẩu hoặc khoá tài khoản là cookie cũ hết hiệu lực."""
+    sig = hmac.new(_session_secret(), f"viewer:{v['id']}:{v['pw_hash']}".encode(), hashlib.sha256).hexdigest()
+    return f"v{v['id']}.{sig}"
+
+
+def tech_info():
+    try:
+        return json.loads(store.meta("tech_info") or "{}")
+    except ValueError:
+        return {}
+
+
+TECH_FIELDS = ("company", "name", "phone", "zalo", "note")
 
 
 # ---------------- chuyển đổi dữ liệu ----------------
@@ -162,6 +221,8 @@ def conn_via(r):
     (IP nằm trong dải đường hầm WireGuard, hoặc có tick API-SSL)."""
     if r.get("conn_type") == "wireguard":
         return "wireguard"
+    if r.get("conn_type") == "push":
+        return "push"
     net = _wg_subnet()
     try:
         if net and ipaddress.ip_address(r.get("host") or "") in net:
@@ -172,7 +233,7 @@ def conn_via(r):
 
 
 def public_router(r, with_state=True, uptime=None, detail=False):
-    out = {k: r.get(k) for k in ROUTER_FIELDS if k != "password"}
+    out = {k: r.get(k) for k in ROUTER_FIELDS if k not in ("password", "push_token")}
     out["id"] = r["id"]
     out["has_password"] = bool(r.get("password"))
     out["password_error"] = bool(r.get("password_error"))
@@ -241,6 +302,30 @@ def clean_nas_input(body, partial=False):
     return data
 
 
+_HIDE_R = ("host", "port", "use_ssl", "username", "notes", "conn_type", "wg_pubkey", "push_token", "has_password",
+           "password_error", "via", "alerts", "has_community")
+
+
+def viewer_strip(o):
+    """Bỏ thông tin quản trị (địa chỉ, user, ghi chú nội bộ) trước khi đưa cho tài khoản khách."""
+    o = {k: v for k, v in o.items() if k not in _HIDE_R}
+    st = o.get("state")
+    if isinstance(st, dict) and isinstance(st.get("error"), str):
+        st["error"] = "không đọc được số liệu"
+    return o
+
+
+def viewer_event(e):
+    e = dict(e)
+    e["message"] = re.sub(r"\(([0-9a-zA-Z.\-]+(:\d+)?)\)", "", e["message"]).replace("  ", " ")
+    return e
+
+
+def gen_password():
+    alphabet = "abcdefghijkmnpqrstuvwxyz23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(10))
+
+
 def _bool(v):
     return 1 if v in (True, 1, "1", "true", "on") else 0
 
@@ -256,7 +341,7 @@ def clean_router_input(body, partial=False):
                 v = int(v) if v not in (None, "", 0, "0") else None
             elif f in ("use_ssl", "enabled", "alerts"):
                 v = _bool(v)
-            elif f in ("conn_type", "wg_pubkey"):
+            elif f in ("conn_type", "wg_pubkey", "push_token"):
                 continue  # chỉ app tự đặt, không nhận từ form
             else:
                 v = str(v or "").strip()
@@ -332,20 +417,28 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("X-Real-IP") or self.client_address[0]
 
     def _authed(self):
-        if not UI_PASSWORD:
-            return True
+        """Trả về 'admin', dict tài khoản xem, hoặc None."""
         c = SimpleCookie(self.headers.get("Cookie", ""))
-        return "rospatrol" in c and hmac.compare_digest(c["rospatrol"].value, _token())
+        val = c["rospatrol"].value if "rospatrol" in c else ""
+        m = re.match(r"^v(\d+)\.([0-9a-f]{64})$", val)
+        if m:
+            v = store.viewer(int(m.group(1)))
+            if v and v["enabled"] and hmac.compare_digest(val, viewer_cookie(v)):
+                return v
+            return None
+        if not UI_PASSWORD:
+            return "admin"
+        return "admin" if val and hmac.compare_digest(val, _token()) else None
 
-    def _static(self, rel):
+    def _static(self, rel, ctype=None, headers=None):
         path = os.path.normpath(os.path.join(STATIC, rel))
         if not path.startswith(STATIC) or not os.path.isfile(path):
             return self._send(404, {"error": "không tìm thấy"})
-        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         with open(path, "rb") as f:
-            self._send(200, f.read(), ctype)
+            self._send(200, f.read(), ctype, headers=headers)
 
     # ---------- định tuyến ----------
     def do_GET(self):
@@ -371,6 +464,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "version": VERSION})
             if method == "GET" and (p == "/" or p.startswith("/static/")):
                 return self._static("index.html" if p == "/" else p[len("/static/"):])
+            if method == "GET" and p == "/sw.js":
+                return self._static("sw.js", headers={"Service-Worker-Allowed": "/"})
+            if method == "GET" and p == "/manifest.webmanifest":
+                return self._static("manifest.webmanifest", ctype="application/manifest+json")
+            if p.startswith("/api/ingest/") and method == "POST":
+                return self.ingest(p[len("/api/ingest/"):])
             if not p.startswith("/api/"):
                 return self._send(404, {"error": "không tìm thấy"})
             # chống CSRF: lệnh thay đổi phải có header riêng mà trang khác không gửi được
@@ -381,8 +480,11 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/logout" and method == "POST":
                 return self._send(200, {"ok": True}, headers={
                     "Set-Cookie": "rospatrol=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
-            if not self._authed():
+            who = self._authed()
+            if not who:
                 return self._send(401, {"error": "cần đăng nhập"})
+            if who != "admin":
+                return self.viewer_api(who, method, p, q)
             return self.api(method, p, q)
         except ValueError as e:
             return self._send(400, {"error": str(e)})
@@ -392,21 +494,80 @@ class Handler(BaseHTTPRequestHandler):
 
     def login(self):
         body = self._json()
-        if not UI_PASSWORD:
+        user = str(body.get("username", "")).strip()
+        pw = str(body.get("password", ""))
+        if not UI_PASSWORD and not user:
             return self._send(200, {"ok": True})
         ip = self._client_ip()
         fails, until = _login_fails.get(ip, (0, 0))
         if until > time.time():
             return self._send(429, {"error": f"sai quá nhiều lần, thử lại sau {int(until - time.time()) // 60 + 1} phút"})
-        if not hmac.compare_digest(str(body.get("password", "")).encode(), UI_PASSWORD.encode()):
+        cookie = None
+        if not user or user.lower() == "admin":
+            if UI_PASSWORD and hmac.compare_digest(pw.encode(), UI_PASSWORD.encode()):
+                cookie = _token()
+        else:
+            v = store.viewer(username=user)
+            if v and v["enabled"] and check_pw(pw, v["pw_hash"]):
+                cookie = viewer_cookie(v)
+                store.update_viewer(v["id"], last_login=time.time())
+        if not cookie:
             fails += 1
             _login_fails[ip] = (fails, time.time() + 300 if fails >= 5 else 0)
             time.sleep(1)
-            return self._send(401, {"error": "sai mật khẩu"})
+            return self._send(401, {"error": "sai tên đăng nhập hoặc mật khẩu"})
         _login_fails.pop(ip, None)
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
         return self._send(200, {"ok": True}, headers={
-            "Set-Cookie": f"rospatrol={_token()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{secure}"})
+            "Set-Cookie": f"rospatrol={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{secure}"})
+
+    # ---------- tài khoản chỉ xem (khách) ----------
+    def viewer_api(self, v, method, p, q):
+        if method != "GET":
+            return self._send(403, {"error": "tài khoản chỉ xem"})
+        cid = v["customer_id"]
+        cust = store.customer(cid)
+        if p == "/api/info":
+            return self._send(200, {
+                "app": APP_NAME, "version": VERSION, "demo": DEMO, "poll_interval": POLL_INTERVAL,
+                "cpu_alert": monitor.cpu_alert, "temp_alert": monitor.temp_alert, "auth": True,
+                "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
+                "vol_alert": monitor.vol_alert, "retention_days": RETENTION_DAYS, "now": time.time(),
+                "role": "viewer", "username": v["username"], "customer": cust["name"] if cust else "",
+                "tech": tech_info()})
+        own_r = {r["id"]: r for r in store.routers() if r.get("customer_id") == cid}
+        own_n = {n["id"]: n for n in store.nas_list() if n.get("customer_id") == cid}
+        if p == "/api/overview":
+            up, nup = store.uptime_pct(24), store.nas_uptime_pct(24)
+            return self._send(200, {
+                "routers": [viewer_strip(public_router(r, uptime=up)) for r in own_r.values() if r["enabled"]],
+                "nas": [viewer_strip(public_nas(n, uptime=nup)) for n in own_n.values() if n["enabled"]],
+                "customers": [c for c in store.customers() if c["id"] == cid], "now": time.time()})
+        if p == "/api/events":
+            lim = min(int((q.get("limit") or [200])[0]), 1000)
+            return self._send(200, [viewer_event(e) for e in store.events(lim, customer_id=cid)])
+        hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
+        m = re.match(r"^/api/(routers|nas)/(\d+)(/history)?$", p)
+        if m:
+            kind, i, hist = m.group(1), int(m.group(2)), m.group(3)
+            obj = (own_r if kind == "routers" else own_n).get(i)
+            if not obj or not obj["enabled"]:
+                return self._send(404, {"error": "không tìm thấy"})
+            if hist:
+                return self._send(200, store.history(i, hours) if kind == "routers" else store.nas_history(i, hours))
+            if kind == "routers":
+                out = viewer_strip(public_router(obj, uptime=store.uptime_pct(24), detail=True))
+                out["events"] = [viewer_event(e) for e in store.events(50, i)]
+            else:
+                out = viewer_strip(public_nas(obj, uptime=store.nas_uptime_pct(24), detail=True))
+                out["events"] = [viewer_event(e) for e in store.events(50, nas_id=i)]
+            return self._send(200, out)
+        m = re.match(r"^/api/targets/(\d+)/history$", p)
+        if m:
+            t = store.target(int(m.group(1)))
+            if t and t["router_id"] in own_r:
+                return self._send(200, store.target_history(t["id"], hours))
+        return self._send(403, {"error": "tài khoản chỉ xem"})
 
     def api(self, method, p, q):
         if p == "/api/info" and method == "GET":
@@ -416,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                 "down_after": monitor.down_after, "auth": bool(UI_PASSWORD),
                 "default_user": DEFAULTS["user"], "retention_days": RETENTION_DAYS,
                 "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
-                "vol_alert": monitor.vol_alert,
+                "vol_alert": monitor.vol_alert, "role": "admin", "tech": tech_info(),
                 "digest_time": DIGEST_TIME, "now": time.time(),
             })
 
@@ -459,10 +620,20 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/api/nas" or p.startswith("/api/nas/"):
             return self.nas_api(method, p, q)
+        if p == "/api/viewers" or p.startswith("/api/viewers/"):
+            return self.viewers_api(method, p, q)
+        if p == "/api/tech":
+            if method == "PUT":
+                body = self._json()
+                store.set_meta("tech_info", json.dumps({k: str(body.get(k) or "").strip()[:200] for k in TECH_FIELDS},
+                                                       ensure_ascii=False))
+            return self._send(200, tech_info())
         if p.startswith("/api/wg/"):
             return self.wg_api(method, p)
         if p.startswith("/api/ssl/"):
             return self.ssl_api(method, p)
+        if p.startswith("/api/push/"):
+            return self.push_api(method, p)
 
         # ---------- khách hàng ----------
         if p == "/api/customers":
@@ -565,6 +736,46 @@ class Handler(BaseHTTPRequestHandler):
                 hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
                 return self._send(200, store.target_history(tid, hours))
 
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def viewers_api(self, method, p, q):
+        if p == "/api/viewers" and method == "GET":
+            cid = int((q.get("customer") or [0])[0]) or None
+            return self._send(200, store.viewers(cid))
+        if p == "/api/viewers" and method == "POST":
+            body = self._json()
+            user = str(body.get("username") or "").strip().lower()
+            if not re.match(r"^[a-z0-9._-]{3,32}$", user) or user == "admin":
+                raise ValueError("Tên đăng nhập 3–32 ký tự, chỉ chữ thường không dấu, số, dấu . _ -")
+            cid = int(body.get("customer_id") or 0)
+            if not store.customer(cid):
+                raise ValueError("Khách hàng không tồn tại")
+            if store.viewer(username=user):
+                raise ValueError("Tên đăng nhập này đã có")
+            pw = str(body.get("password") or "") or gen_password()
+            if len(pw) < 6:
+                raise ValueError("Mật khẩu ít nhất 6 ký tự")
+            vid = store.add_viewer(user, hash_pw(pw), cid)
+            return self._send(201, {"id": vid, "username": user, "customer_id": cid, "enabled": 1, "password": pw})
+        m = re.match(r"^/api/viewers/(\d+)$", p)
+        v = store.viewer(int(m.group(1))) if m else None
+        if not v:
+            return self._send(404, {"error": "không có tài khoản này"})
+        if method == "PUT":
+            body = self._json()
+            out = {}
+            if body.get("reset_password"):
+                pw = str(body.get("password") or "") or gen_password()
+                if len(pw) < 6:
+                    raise ValueError("Mật khẩu ít nhất 6 ký tự")
+                store.update_viewer(v["id"], pw_hash=hash_pw(pw))
+                out["password"] = pw
+            if "enabled" in body:
+                store.update_viewer(v["id"], enabled=1 if _bool(body["enabled"]) else 0)
+            return self._send(200, {**{k: v[k] for k in ("id", "username", "customer_id")}, **out})
+        if method == "DELETE":
+            store.delete_viewer(v["id"])
+            return self._send(200, {"ok": True})
         return self._send(404, {"error": "không tìm thấy"})
 
     # ---------- NAS ----------
@@ -770,6 +981,79 @@ class Handler(BaseHTTPRequestHandler):
             store.add_event(r["id"], "info", "ssl", "Tạo lại mật khẩu và lệnh API-SSL")
             return self._send(200, self._ssl_script(store.router(r["id"]), s))
         return self._send(404, {"error": "không tìm thấy"})
+
+    # ---------- router tự gửi số liệu về ----------
+    def _push_settings(self):
+        try:
+            return json.loads(store.meta("push_settings") or "{}")
+        except ValueError:
+            return {}
+
+    def _push_script(self, r, s):
+        token = pushmode.new_token()
+        store.update_router(r["id"], {"push_token": token, "conn_type": "push"})
+        pushmode.forget(r["id"])
+        return {"router": public_router(store.router(r["id"])), "push": True,
+                "remote_script": pushmode.remote_script(s["public_url"], token, r.get("wan_iface"), POLL_INTERVAL)}
+
+    def push_api(self, method, p):
+        s = self._push_settings()
+        if p == "/api/push/settings" and method == "GET":
+            return self._send(200, {"settings": s, "missing": pushmode.missing_settings(s)})
+        if p == "/api/push/settings" and method == "PUT":
+            s = pushmode.clean_settings(self._json())
+            store.set_meta("push_settings", json.dumps(s))
+            return self._send(200, {"settings": s, "missing": pushmode.missing_settings(s)})
+        if p == "/api/push/routers" and method == "POST":
+            miss = pushmode.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa điền " + ", ".join(miss) + " trong tab Cài đặt.")
+            body = self._json()
+            body["host"] = "push"
+            data = clean_router_input({k: body.get(k) for k in ("name", "host", "site", "notes", "customer_id",
+                                                                "wan_iface", "enabled", "alerts") if k in body})
+            data["conn_type"] = "push"
+            rid = store.add_router(data)
+            r = store.router(rid)
+            store.add_event(rid, "info", "added", f"Thêm router {r['name']} (router tự gửi số liệu về)")
+            return self._send(201, self._push_script(r, s))
+        m = re.match(r"^/api/push/routers/(\d+)$", p)
+        if m and method == "POST":
+            r = store.router(int(m.group(1)))
+            if not r:
+                return self._send(404, {"error": "không có router này"})
+            miss = pushmode.missing_settings(s)
+            if miss:
+                raise ValueError("Chưa điền " + ", ".join(miss) + " trong tab Cài đặt.")
+            store.add_event(r["id"], "info", "push", "Tạo lại mã và lệnh tự gửi số liệu")
+            return self._send(200, self._push_script(r, s))
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def ingest(self, token):
+        """Router gửi số liệu về. Xác thực bằng mã riêng của từng router (32 ký tự hex) trong đường dẫn."""
+        if not re.match(r"^[0-9a-f]{32}$", token):
+            return self._send(404, "", "text/plain")
+        r = next((x for x in store.routers() if x.get("conn_type") == "push"
+                  and x.get("push_token") and hmac.compare_digest(x["push_token"], token)), None)
+        if not r:
+            return self._send(404, "", "text/plain")
+        targets = store.targets(r["id"], only_enabled=True)
+        reply = pushmode.targets_reply(targets)
+        now = time.time()
+        if not r["enabled"] or now - _push_last.get(r["id"], 0) < 5:
+            return self._send(200, reply, "text/plain; charset=utf-8")
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(n, 65536)).decode("utf-8", "replace") if n else ""
+        res = pushmode.parse(r["id"], body, now)
+        _push_last[r["id"]] = now
+        store.add_sample(r["id"], res)
+        monitor.process(r, res)
+        known = {t["id"] for t in targets}
+        res_t = {tid: v for tid, v in res["targets"].items() if tid in known}
+        if res_t:
+            monitor.process_targets(r, [t for t in targets if t["id"] in res_t], res_t, now)
+            store.add_target_samples([(tid, now, 1 if v["ok"] else 0, v["rtt"], v["loss"]) for tid, v in res_t.items()])
+        return self._send(200, reply, "text/plain; charset=utf-8")
 
     def _safe_next_ip(self, s):
         try:

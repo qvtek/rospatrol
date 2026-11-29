@@ -10,6 +10,9 @@ Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, d�
 - Mỗi router: CPU, RAM, nhiệt độ, uptime, băng thông WAN, IP công cộng, DDNS, số máy DHCP, client Wi-Fi, trạng thái từng cổng, biểu đồ 1 giờ đến 14 ngày.
 - **Ping thiết bị sau router** (camera, đầu ghi, AP…) và **từng đường WAN**. Router tự ping, không cần script.
 - Đọc mục **Netwatch** đã cấu hình sẵn trên router.
+- **Router tự gửi số liệu về** cho router sau NAT nhà mạng: dán một đoạn lệnh, không cần mở cổng hay dựng VPN.
+- **Tài khoản chỉ xem cho khách**: khách chỉ thấy thiết bị của mình, đầu trang có thông tin KTV để gọi hoặc nhắn Zalo.
+- **Cài lên điện thoại như app** (PWA).
 - **Theo dõi NAS qua SNMP v2c**: CPU, RAM, nhiệt độ, dung lượng từng volume, băng thông. Với Synology còn đọc được tình trạng từng ổ (sức khoẻ, bad sector, nhiệt độ), RAID, quạt, nguồn và bản DSM. NAS khác (TrueNAS, OpenMediaVault…) đọc được phần chung.
 - **Cảnh báo** qua Telegram và/hoặc Gotify khi:
   - router mất kết nối hoặc có lại
@@ -105,6 +108,30 @@ Lệnh viết để dán lại nhiều lần cũng không sao: thứ gì đã c�
 Khoá riêng của router chỉ hiện một lần, app không lưu. Lỡ mất thì mở router → **Lệnh WireGuard** để tạo khoá mới, rồi dán lại cả 2 đoạn.
 
 Router trung tâm không được NAT (masquerade) gói tin đi vào đường hầm. Router ở xa phải thấy đúng IP máy chạy RosPatrol thì user API mới cho đăng nhập.
+
+## Router tự gửi số liệu về
+
+Dùng khi router khách nằm sau NAT nhà mạng, không mở được cổng, mà cũng không muốn dựng WireGuard. Router chạy một script theo lịch, đọc số liệu rồi gửi về RosPatrol qua HTTPS. RosPatrol phải mở ra Internet (sau reverse proxy có HTTPS).
+
+1. Tab **Cài đặt** → **Router tự gửi số liệu về**: điền địa chỉ RosPatrol nhìn từ Internet (vd `https://ros.example.com`).
+2. **+ Thêm thiết bị → Router MikroTik** → chọn **Ở xa: tự gửi về**, nhập tên, khách, cổng WAN (vd `pppoe-out1`; để trống thì script tự dò) → **Tạo lệnh**.
+3. Dán đoạn lệnh vào Terminal router khách. Lệnh tạo script `rospatrol-push` và lịch chạy mỗi `POLL_INTERVAL` giây, chạy luôn một lần.
+
+Mỗi router có một mã riêng nằm trong đường dẫn gửi về. Lỡ lộ mã thì mở router → **Lệnh tự gửi** để tạo mã mới rồi dán lại. Quá 2,5 chu kỳ không nhận được gói nào thì tính là một lần đọc lỗi, như router đọc qua API.
+
+So với đọc qua API thì thiếu bảng cổng mạng và Netwatch. Ping thiết bị vẫn có (router ping ở lần chạy sau rồi gửi kết quả về), nhưng chỉ biết có phản hồi hay không, không có độ trễ.
+
+## Tài khoản xem cho khách
+
+Tab **Khách hàng** → **Tài khoản xem** → nhập tên đăng nhập → **Tạo tài khoản**. Mật khẩu để trống thì app tự tạo. Bấm **Chép** để gửi khách qua Zalo: link, tên đăng nhập, mật khẩu.
+
+Khách đăng nhập chỉ thấy router và NAS của mình, kèm lịch sử và nhật ký. Không sửa được gì, không thấy địa chỉ IP quản trị, user API hay ghi chú nội bộ. Quản trị đăng nhập thì để trống ô tên đăng nhập (hoặc gõ `admin`). Cần đặt `ROSPATROL_PASSWORD` trước.
+
+Thông tin công ty và KTV phụ trách điền ở tab **Cài đặt** → **Thông tin KTV hiện cho khách**. Khách sẽ thấy khung này ở đầu trang, bấm gọi hoặc nhắn Zalo được ngay.
+
+## Cài lên điện thoại
+
+Mở RosPatrol bằng Chrome trên Android → nút **Cài app** ở góc trên (hoặc menu ⋮ → **Thêm vào màn hình chính**). iPhone: Safari → Chia sẻ → **Thêm vào MH chính**. Cần mở qua HTTPS. Mở bằng icon thì không còn thanh địa chỉ, giống một app riêng. Khách có tài khoản xem cũng cài được.
 
 ## Thiết bị và đường WAN
 
