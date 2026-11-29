@@ -1223,7 +1223,8 @@ $("#loginForm").onsubmit = async (e) => {
 };
 
 // ---------------- sự kiện giao diện ----------------
-function setTab(t) {
+function setTab(t, fromBack) {
+  if (!fromBack && window.tabNav) window.tabNav(t);
   S.tab = t;
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
@@ -1348,13 +1349,28 @@ async function start() {
 start();
 
 // ---------------- nút Back của điện thoại / trình duyệt ----------------
-// Mỗi bảng (chi tiết router/NAS, các form) mở ra thì thêm một mục vào lịch sử trình duyệt.
+// Mỗi bảng (chi tiết router/NAS, các form) và mỗi lần rời tab Tổng quan thì thêm một mục vào lịch sử trình duyệt.
 // Bấm Back sẽ đóng bảng trên cùng thay vì rời trang. Đóng bằng ✕ / Esc thì tự lùi lịch sử theo.
 (() => {
   const stack = [];
   let ignore = 0, pending = 0;
   const flush = () => { if (pending) { ignore += pending; history.go(-pending); pending = 0; } };
-  const closers = { drawer: () => closeDrawer() };
+  const closers = { drawer: () => closeDrawer(), "@tab": () => setTab("routers", true) };
+  const drop = (id) => {
+    const i = stack.lastIndexOf(id);
+    if (i < 0) return; // đóng do bấm Back, lịch sử đã lùi rồi
+    if (i === stack.length - 1) {
+      stack.pop();
+      pending++;
+      queueMicrotask(flush);
+    } else stack.splice(i, 1);
+  };
+  // Tab Khách hàng / Nhật ký / Cài đặt cũng là một "lớp": Back thì về Tổng quan.
+  window.tabNav = (t) => {
+    const has = stack.includes("@tab");
+    if (t !== "routers" && !has) { stack.push("@tab"); history.pushState({ rpLayer: "@tab" }, ""); }
+    else if (t === "routers" && has) drop("@tab");
+  };
   window.addEventListener("popstate", () => {
     if (ignore > 0) { ignore--; return; }
     const id = stack.pop();
@@ -1370,15 +1386,7 @@ start();
       if (now) {
         stack.push(el.id);
         history.pushState({ rpLayer: el.id }, "");
-      } else {
-        const i = stack.lastIndexOf(el.id);
-        if (i < 0) return; // đóng do bấm Back, lịch sử đã lùi rồi
-        if (i === stack.length - 1) {
-          stack.pop();
-          pending++;
-          queueMicrotask(flush);
-        } else stack.splice(i, 1);
-      }
+      } else drop(el.id);
     }).observe(el, { attributes: true, attributeFilter: ["class"] });
   };
   ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal", "viewModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });

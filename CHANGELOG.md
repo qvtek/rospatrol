@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.5 (30/11/2026)
+
+- Nút **Back** ở tab Khách hàng, Nhật ký, Cài đặt quay về tab Tổng quan thay vì rời trang. Chuyển qua lại giữa các tab đó rồi bấm Back cũng chỉ một lần là về Tổng quan. Đang mở form trong tab thì Back đóng form trước.
+
 ## 0.3.4 (30/11/2026)
 
 - Cảnh báo ổ NAS theo đúng đánh giá của DSM. Trước đây cứ có bad sector là báo "có dấu hiệu sắp hỏng", kể cả khi DSM vẫn báo Healthy. Giờ chỉ báo khi DSM đánh giá ổ Cảnh báo / Nghiêm trọng / Sắp hỏng / Hỏng. Bad sector thì chỉ báo khi số lượng **tăng** so với lần đọc trước (vd "tăng bad sector: 8 → 12"); số bad sector vẫn hiện trong bảng ổ cứng.
