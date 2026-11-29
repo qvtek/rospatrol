@@ -44,6 +44,7 @@ def seed(store):
     if not store.routers():
         seed_routers(store)
     seed_nas(store)
+    seed_ap(store)
 
 
 def seed_routers(store):
@@ -206,3 +207,98 @@ def poll_nas(nas, timeout=2, now=None):
         "fan_cpu_ok": True, "upgrade": idx == 1, "volumes": [vol], "vol_pct": used_pct * 100, "raids": raids,
         "disks": disks, "disk_temp_max": max(d["temp"] for d in disks), "rx_bps": rx, "tx_bps": tx, "interfaces": ifs,
     }
+
+
+# ---------- AP Wi-Fi ----------
+# tên, kiểu, khách
+DEMO_AP = [
+    ("Wi-Fi quán Q9", "aruba", "Cà phê Mộc"),
+    ("AP sảnh An Phát", "generic", "Công ty An Phát"),
+]
+_AP_NAMES = ["AP-Tang1", "AP-Tang2", "AP-SanVuon"]
+_ap_boot = {}
+
+
+def seed_ap(store):
+    if any(n.get("kind") == "ap" for n in store.nas_list()):
+        return
+    cust = {c["name"]: c["id"] for c in store.customers()}
+    for i, (name, _k, cname) in enumerate(DEMO_AP):
+        store.add_nas({"name": name, "host": f"192.168.{20 + i}.5", "community": "rospatrol", "kind": "ap",
+                       "customer_id": cust.get(cname)})
+    end = time.time()
+    for n in store.nas_list():
+        if n.get("kind") != "ap":
+            continue
+        t = end - 86400
+        while t < end:
+            store.add_nas_sample(n["id"], poll_ap(n, now=t))
+            t += 120
+
+
+def _demo_idx(dev):
+    aps = [n for n in DEMO_AP]
+    for i, (name, *_r) in enumerate(aps):
+        if dev.get("name") == name:
+            return i
+    return dev["id"] % len(aps)
+
+
+def poll_ap(dev, timeout=2, now=None):
+    idx = _demo_idx(dev)
+    now = now or time.time()
+    hour = time.localtime(now).tm_hour + time.localtime(now).tm_min / 60
+    busy = max(0.05, math.exp(-((hour - 12) ** 2) / 8) + 0.8 * math.exp(-((hour - 19.5) ** 2) / 3))
+    boot = _ap_boot.setdefault(dev["id"], now - 9 * 86400)
+    if DEMO_AP[idx][1] == "generic":
+        rx = (3 + busy * 60 + random.random() * 5) * 1e6
+        tx = (1 + busy * 15 + random.random() * 2) * 1e6
+        return {"ok": True, "ts": now, "latency_ms": random.randint(2, 6), "vendor": "generic", "vendor_name": "Ruijie",
+                "sys_name": "Ruijie", "descr": "Ruijie Reyee RG-RAP2260(G) ReyeeOS 2.320", "model": "RG-RAP2260(G)",
+                "os": "ReyeeOS 2.320", "uptime_s": int(now - boot), "cpu": round(5 + busy * 20, 1),
+                "mem_pct": round(48 + busy * 6, 1), "rx_bps": rx, "tx_bps": tx, "clients": None, "util": None,
+                "noise": None, "interfaces": [{"name": "eth0", "up": True, "rx_bps": rx, "tx_bps": tx, "agg": True},
+                                              {"name": "br-lan", "up": True, "rx_bps": rx, "tx_bps": tx, "agg": False}]}
+    aps, cl = [], []
+    for a, nm in enumerate(_AP_NAMES):
+        up = not (a == 2 and int(now / 3600) % 24 == 3)
+        radios = []
+        for r, (band, ch) in enumerate((("2.4G", ["1", "6", "11"][a]), ("5G", ["36E", "52E", "149E"][a]))):
+            n_cl = int(busy * (14 if band == "5G" else 6) * (1.3 if a == 0 else 1) + random.random() * 3) if up else 0
+            util = min(99, round(busy * (55 if band == "2.4G" else 30) + random.random() * 8 + (30 if a == 0 and band == "2.4G" else 0)))
+            radios.append({"index": r, "mac": f"20:4c:03:0{a}:a{r}:10", "channel": ch, "band": band,
+                           "power": 15 if band == "2.4G" else 18, "noise": -95 + random.randint(0, 4) + (6 if band == "2.4G" else 0),
+                           "util": util if up else None, "clients": n_cl, "up": up, "mode": "access",
+                           "rx_bps": (busy * 25 + random.random()) * 1e6 * n_cl / 8 if up else None,
+                           "tx_bps": (busy * 5 + random.random()) * 1e6 * n_cl / 8 if up else None})
+        ncl = sum(r["clients"] for r in radios)
+        rxs = [r["rx_bps"] for r in radios if r["rx_bps"] is not None]
+        txs = [r["tx_bps"] for r in radios if r["tx_bps"] is not None]
+        aps.append({"mac": f"20:4c:03:0{a}:00:00", "name": nm, "ip": f"192.168.20.{11 + a}", "serial": f"CNF7J0{a}ABC",
+                    "model": "325" if a < 2 else "AP-303", "cpu": round(4 + busy * 25 + random.random() * 4) if up else None,
+                    "mem_pct": round(55 + busy * 8, 1) if up else None, "uptime_s": int(now - boot) if up else None,
+                    "up": up, "role": "conductor" if a == 0 else "member", "conductor": a == 0, "radios": radios,
+                    "clients": ncl, "rx_bps": sum(rxs) if rxs else None, "tx_bps": sum(txs) if txs else None})
+        names = ["iPhone-Lan", "Galaxy-S23", "MacBook-Air", "android-7f2a", "DESKTOP-K3", "iPad", "Redmi-Note"]
+        oses = ["iOS", "Android", "Mac OS X", "Android", "Win 10", "iOS", "Android"]
+        for k in range(min(ncl, 12)):
+            r = radios[1] if k % 3 else radios[0]
+            cl.append({"mac": f"a4:83:e7:{a:02x}:{k:02x}:1{k % 10}", "ip": f"192.168.20.{100 + a * 20 + k}",
+                       "name": names[k % 7] + (f"-{k}" if k >= 7 else ""), "os": oses[k % 7], "snr": 18 + (k * 7) % 30,
+                       "tx_rate": [144, 866, 433, 72, 1200][k % 5], "rx_rate": [130, 780, 390, 65, 960][k % 5],
+                       "uptime_s": 300 + k * 911, "ap": nm, "ssid": "Moc Cafe" if k % 4 else "Moc Staff", "band": r["band"]})
+    up_aps = [a for a in aps if a["up"]]
+    all_r = [r for a in up_aps for r in a["radios"]]
+    total = sum(a["clients"] for a in aps)
+    return {"ok": True, "ts": now, "latency_ms": random.randint(3, 12), "vendor": "aruba-instant",
+            "vendor_name": "Aruba Instant", "sys_name": "Moc-Q9", "cluster_name": "Moc-Q9", "os": "8.10.0.12_89456",
+            "vc_ip": "192.168.20.10", "conductor_ip": "192.168.20.11", "conductor": "AP-Tang1", "model": "325",
+            "uptime_s": int(now - boot), "aps": aps, "aps_total": len(aps), "aps_up": len(up_aps), "not_vc": False,
+            "cpu": max(a["cpu"] for a in up_aps), "mem_pct": max(a["mem_pct"] for a in up_aps), "clients": total,
+            "util": max(r["util"] for r in all_r), "noise": max(r["noise"] for r in all_r),
+            "rx_bps": sum(a["rx_bps"] or 0 for a in aps), "tx_bps": sum(a["tx_bps"] or 0 for a in aps),
+            "ssids": [{"name": "Moc Cafe", "clients": round(total * 0.75), "up": True, "hidden": False},
+                      {"name": "Moc Staff", "clients": total - round(total * 0.75), "up": True, "hidden": True}],
+            "clients_list": cl, "clients_more": 0,
+            "radios_count": {"2.4G": sum(1 for r in all_r if r["band"] == "2.4G"),
+                             "5G": sum(1 for r in all_r if r["band"] == "5G"), "6G": 0}}

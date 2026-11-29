@@ -72,7 +72,7 @@ def build_digest(store, monitor, poll_interval, tz):
 
     # NAS
     nas = [n for n in store.nas_list() if n["enabled"]]
-    nas_online, nas_lines = 0, []
+    nas_online, ap_online, nas_lines = 0, 0, []
     ndt = store.nas_downtime(since) if nas else {}
     nev = {}
     for e in evs:
@@ -81,12 +81,16 @@ def build_digest(store, monitor, poll_interval, tz):
     for n in nas:
         st = monitor.nas_state(n["id"])
         who = n["name"] + (f" · {customers[n['customer_id']]}" if n.get("customer_id") in customers else "")
+        lb = "AP" if n.get("kind") == "ap" else "NAS"
         if st.get("status") == "online":
-            nas_online += 1
+            if lb == "AP":
+                ap_online += 1
+            else:
+                nas_online += 1
             for fl in (st.get("flags") or {}).values():
                 (down_lines if fl["level"] == "down" else target_lines).append(f"• {who}: {fl['text']}")
         elif st.get("status") == "down":
-            down_lines.append(f"• {who}: NAS mất từ {fmt_duration(now - st.get('down_since', now))} trước")
+            down_lines.append(f"• {who}: {lb} mất từ {fmt_duration(now - st.get('down_since', now))} trước")
         es = nev.get(n["id"], [])
         bad, _n = ndt.get(n["id"], (0, 0))
         parts = []
@@ -95,11 +99,22 @@ def build_digest(store, monitor, poll_interval, tz):
             parts.append(f"rớt {downs} lần, tổng khoảng {fmt_duration(bad * poll_interval)}")
         if any(e["kind"] == "reboot" or (e["kind"] == "up" and "khởi động lại" in e["message"]) for e in es):
             parts.append("khởi động lại")
+        if lb == "AP":
+            if any(e["kind"] == "crowd" and e["level"] == "warn" for e in es):
+                parts.append("có lúc quá đông client")
+            if any(e["kind"] == "util" and e["level"] == "warn" for e in es):
+                parts.append("có lúc nghẽn sóng")
         if parts:
             nas_lines.append(f"• {n['name']}: " + ", ".join(parts))
 
     day = datetime.now(tz).strftime("%d/%m")
-    lines = [f"Đang chạy {online}/{len(routers)} router" + (f", {nas_online}/{len(nas)} NAS." if nas else ".")]
+    n_ap = sum(1 for n in nas if n.get("kind") == "ap")
+    extra = []
+    if len(nas) - n_ap:
+        extra.append(f"{nas_online}/{len(nas) - n_ap} NAS")
+    if n_ap:
+        extra.append(f"{ap_online}/{n_ap} AP")
+    lines = [f"Đang chạy {online}/{len(routers)} router" + "".join(", " + x for x in extra) + "."]
     if down_lines:
         lines += ["", "Đang có sự cố:", *down_lines]
     if target_lines:

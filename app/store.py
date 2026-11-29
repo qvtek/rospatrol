@@ -96,12 +96,17 @@ MIGRATIONS = [
     ("routers", "wg_pubkey", "TEXT DEFAULT ''"),
     ("events", "nas_id", "INTEGER"),
     ("routers", "push_token", "TEXT DEFAULT ''"),
+    ("nas", "kind", "TEXT DEFAULT 'nas'"),
+    ("nas_samples", "clients", "INTEGER"),
+    ("nas_samples", "util", "REAL"),
+    ("nas_samples", "noise", "REAL"),
+    ("nas_samples", "aps_up", "INTEGER"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
                  "site", "notes", "enabled", "alerts", "customer_id", "conn_type", "wg_pubkey", "push_token"]
 CUSTOMER_FIELDS = ["name", "contact", "phone", "notes", "tg_chat"]
-NAS_FIELDS = ["name", "host", "port", "community", "site", "notes", "customer_id", "enabled", "alerts"]
+NAS_FIELDS = ["name", "host", "port", "community", "site", "notes", "customer_id", "enabled", "alerts", "kind"]
 TARGET_FIELDS = ["router_id", "name", "address", "kind", "interface", "routing_table", "enabled", "alerts"]
 
 
@@ -166,7 +171,8 @@ class Store:
     def customers(self):
         return [dict(r) for r in self._q(
             """SELECT c.*, (SELECT COUNT(*) FROM routers r WHERE r.customer_id=c.id) AS router_count,
-                      (SELECT COUNT(*) FROM nas n WHERE n.customer_id=c.id) AS nas_count
+                      (SELECT COUNT(*) FROM nas n WHERE n.customer_id=c.id AND COALESCE(n.kind,'nas')='nas') AS nas_count,
+                      (SELECT COUNT(*) FROM nas n WHERE n.customer_id=c.id AND n.kind='ap') AS ap_count
                FROM customers c ORDER BY c.name COLLATE NOCASE""").fetchall()]
 
     def customer(self, cid):
@@ -347,12 +353,14 @@ class Store:
             self.db.commit()
 
     def add_nas_sample(self, nid, st):
-        mem_pct = None
-        if st.get("mem_total") and st.get("mem_used") is not None:
+        mem_pct = st.get("mem_pct")
+        if mem_pct is None and st.get("mem_total") and st.get("mem_used") is not None:
             mem_pct = st["mem_used"] * 100 / st["mem_total"]
-        self._q("INSERT INTO nas_samples VALUES (?,?,?,?,?,?,?,?,?,?)",
+        self._q("""INSERT INTO nas_samples (nas_id, ts, online, cpu, mem_pct, temp, rx_bps, tx_bps, vol_pct, disk_temp,
+                                            clients, util, noise, aps_up) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (nid, st["ts"], 1 if st["ok"] else 0, st.get("cpu"), mem_pct, st.get("temp"),
-                 st.get("rx_bps"), st.get("tx_bps"), st.get("vol_pct"), st.get("disk_temp_max")), commit=True)
+                 st.get("rx_bps"), st.get("tx_bps"), st.get("vol_pct"), st.get("disk_temp_max"),
+                 st.get("clients"), st.get("util"), st.get("noise"), st.get("aps_up")), commit=True)
 
     def nas_history(self, nid, hours, points=300):
         since = time.time() - hours * 3600
@@ -360,7 +368,8 @@ class Store:
         rows = self._q(
             """SELECT CAST(ts/? AS INTEGER)*? AS t, AVG(online) AS online, AVG(cpu) AS cpu, AVG(mem_pct) AS mem,
                       MAX(temp) AS temp, AVG(rx_bps) AS rx, AVG(tx_bps) AS tx, MAX(vol_pct) AS vol,
-                      MAX(disk_temp) AS dtemp
+                      MAX(disk_temp) AS dtemp, AVG(clients) AS clients, MAX(clients) AS clients_max,
+                      MAX(util) AS util, MAX(noise) AS noise, MIN(aps_up) AS aps_up
                FROM nas_samples WHERE nas_id=? AND ts>=? GROUP BY t ORDER BY t""",
             (bucket, bucket, nid, since)).fetchall()
         return {"bucket": bucket, "rows": [dict(r) for r in rows]}

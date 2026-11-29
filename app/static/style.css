@@ -490,3 +490,27 @@ body.viewer .admin-only { display: none !important; }
 .creds pre { margin: 6px 0 8px; white-space: pre-wrap; }
 #connSeg { flex-wrap: wrap; }
 @media (max-width: 760px) { #connSeg button { flex: 1 1 45%; } }
+
+/* ---------- AP Wi-Fi ---------- */
+.ap-clients { display: flex; align-items: baseline; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.ap-clients .big { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
+.ap-clients .big small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.ap-clients .ssids { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.ap-clients .ssids b { color: var(--text); font-weight: 650; }
+.ap-tbl td, .cl-tbl td { vertical-align: top; }
+.ap-tbl td { font-variant-numeric: tabular-nums; }
+.small-input { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--text); width: 200px; max-width: 100%; }
+@media (max-width: 640px) { .small-input { width: 100%; margin-top: 6px; } }
+@media (max-width: 640px) {
+  .ap-tbl thead, .cl-tbl thead { display: none; }
+  .ap-tbl tr, .cl-tbl tr { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .cl-tbl tr { grid-template-columns: 1fr 1fr; }
+  .ap-tbl td, .cl-tbl td, .ap-tbl td.r, .cl-tbl td.r { display: block; border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; }
+  .ap-tbl td:first-child, .cl-tbl td:first-child { grid-column: 1 / -1; }
+  .ap-tbl td[data-l]::before, .cl-tbl td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+  .ap-tbl td .up, .ap-tbl td .dn { display: block; }
+}
+.panel-head.wrap { flex-wrap: wrap; }
+.panel-head.wrap h2 { flex: 1 0 auto; }
+a.btn { text-decoration: none; }

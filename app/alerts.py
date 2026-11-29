@@ -108,6 +108,8 @@ class Monitor:
         self.nas_temp_alert = float(cfg.get("NAS_TEMP_ALERT", 70))
         self.disk_temp_alert = float(cfg.get("DISK_TEMP_ALERT", 55))
         self.vol_alert = float(cfg.get("VOLUME_ALERT", 90))
+        self.ap_util_alert = float(cfg.get("AP_UTIL_ALERT", 80))      # % độ nghẽn kênh của một radio
+        self.ap_client_alert = int(cfg.get("AP_CLIENT_ALERT", 60))     # số client trên một AP, 0 = tắt
         self.state = {}
         self.tstate = {}
         self.nstate = {}
@@ -295,6 +297,7 @@ class Monitor:
 
     def process_nas(self, nas, res):
         nid = nas["id"]
+        lb = "AP" if nas.get("kind") == "ap" else "NAS"
         with self.lock:
             st = self.nstate.setdefault(nid, {"status": "unknown", "fails": 0})
         now = res["ts"]
@@ -303,7 +306,7 @@ class Monitor:
         if not maint and st.get("muted_down") and st["status"] == "down" and not res["ok"]:
             st["muted_down"] = False
             self._event(nas, "down", "down",
-                        f"Hết bảo trì nhưng NAS vẫn mất kết nối từ {fmt_duration(now - st.get('down_since', now))} trước: "
+                        f"Hết bảo trì nhưng {lb} vẫn mất kết nối từ {fmt_duration(now - st.get('down_since', now))} trước: "
                         f"{res.get('error')}", priority=8, nas=True)
 
         if not res["ok"]:
@@ -315,7 +318,7 @@ class Monitor:
                 st["status"] = "down"
                 st["down_since"] = st.get("last_seen") or now
                 st["muted_down"] = maint
-                self._event(nas, "down", "down", f"NAS mất kết nối: {res.get('error')}"
+                self._event(nas, "down", "down", f"{lb} mất kết nối: {res.get('error')}"
                             + ("" if prev != "unknown" else " (chưa từng kết nối được)"), priority=8, nas=True)
             elif st["status"] != "down":
                 st["status"] = "warn"
@@ -327,16 +330,21 @@ class Monitor:
             gone = now - st.get("down_since", now)
             extra = ""
             if data.get("uptime_s") is not None and data["uptime_s"] < gone:
-                extra = " NAS đã khởi động lại (có thể mất điện)."
-            self._event(nas, "up", "up", f"NAS kết nối lại sau {fmt_duration(gone)}.{extra}", nas=True)
+                extra = f" {lb} đã khởi động lại (có thể mất điện)."
+            self._event(nas, "up", "up", f"{lb} kết nối lại sau {fmt_duration(gone)}.{extra}", nas=True)
             st["muted_down"] = False
         elif prev.get("uptime_s") is not None and data.get("uptime_s") is not None \
-                and data["uptime_s"] + 60 < prev["uptime_s"]:
-            self._event(nas, "warn", "reboot", f"NAS vừa khởi động lại (uptime {fmt_duration(data['uptime_s'])}).",
+                and data["uptime_s"] + 60 < prev["uptime_s"] and prev.get("conductor") == data.get("conductor"):
+            self._event(nas, "warn", "reboot", f"{lb} vừa khởi động lại (uptime {fmt_duration(data['uptime_s'])}).",
                         nas=True)
         if prev.get("os") and data.get("os") and prev["os"] != data["os"]:
             self._event(nas, "info", "version", f"Hệ điều hành đổi từ {prev['os']} sang {data['os']}.",
                         notify=False, nas=True)
+
+        if nas.get("kind") == "ap":
+            self._process_ap(nas, st, data, prev, now)
+            st.update({"status": "online", "fails": 0, "error": None, "data": data, "last_seen": now, "last_try": now})
+            return
 
         f = lambda *a, **k: self._flag(nas, st, *a, **k)  # noqa: E731
         f("system", data.get("sys_status") == 2, "down", "NAS báo lỗi hệ thống (System status: Failed).",
@@ -399,6 +407,58 @@ class Monitor:
             self._event(nas, "info", "upgrade", "Có bản cập nhật DSM mới.", notify=False, nas=True)
 
         st.update({"status": "online", "fails": 0, "error": None, "data": data, "last_seen": now, "last_try": now})
+
+    # ---------- AP Wi-Fi ----------
+    def _sustain(self, st, key, cond, n=3):
+        """Đúng n lần đọc liên tiếp mới tính (tránh báo vì một lúc nghẽn thoáng qua)."""
+        c = st.setdefault("cnt", {})
+        c[key] = c.get(key, 0) + 1 if cond else 0
+        return c[key] >= n
+
+    def _process_ap(self, dev, st, data, prev, now):
+        f = lambda *a, **k: self._flag(dev, st, *a, **k)  # noqa: E731
+        flags = st.setdefault("flags", {})
+        if data.get("not_vc"):
+            f("notvc", True, "warn", "Đang hỏi một AP thường, không phải Virtual Controller: không thấy danh sách AP. "
+              "Hãy đặt VC IP cho cụm và nhập IP đó.", notify_off=False)
+        else:
+            f("notvc", False, "warn", "")
+        old_aps = {a["mac"]: a for a in prev.get("aps") or []}
+        seen = set()
+        for a in data.get("aps") or []:
+            seen.add(a["mac"])
+            nm = a["name"]
+            f(f"apdown:{a['mac']}", not a.get("up", True), "down", f"AP {nm} trong cụm bị rớt.", f"AP {nm} đã có lại.",
+              priority=8)
+            o = old_aps.get(a["mac"])
+            if o and a.get("up") and o.get("uptime_s") and a.get("uptime_s") is not None \
+                    and a["uptime_s"] + 60 < o["uptime_s"]:
+                self._event(dev, "warn", "reboot", f"AP {nm} vừa khởi động lại (uptime {fmt_duration(a['uptime_s'])}).",
+                            nas=True)
+            if self.ap_client_alert > 0:
+                cl = a.get("clients") or 0
+                key = f"crowd:{a['mac']}"
+                busy = cl >= self.ap_client_alert or (key in flags and cl >= self.ap_client_alert * 0.85)
+                f(key, self._sustain(st, key, busy), "warn", f"AP {nm} quá đông: {cl} client.",
+                  f"AP {nm} đã bớt đông: {cl} client.", notify_off=False)
+            for r in a.get("radios") or []:
+                key = f"util:{a['mac']}:{r['index']}"
+                u = r.get("util")
+                busy = u is not None and (u >= self.ap_util_alert or (key in flags and u >= self.ap_util_alert - 10))
+                band = r.get("band") or f"radio {r['index']}"
+                f(key, self._sustain(st, key, busy), "warn",
+                  f"AP {nm} sóng {band} nghẽn: kênh {r.get('channel')} bận {u:.0f}%." if u is not None else "",
+                  f"AP {nm} sóng {band} hết nghẽn.", notify_off=False)
+        # AP biến mất khỏi bảng của Virtual Controller (rút điện lâu, Instant xoá khỏi danh sách)
+        for mac, o in old_aps.items():
+            if mac not in seen and data.get("aps"):
+                f(f"apdown:{mac}", True, "down", f"Không thấy AP {o['name']} trong cụm nữa.", priority=8)
+        if prev.get("conductor") and data.get("conductor") and prev["conductor"] != data["conductor"]:
+            self._event(dev, "info", "conductor", f"Virtual Controller chuyển từ {prev['conductor']} sang {data['conductor']}.",
+                        notify=False, nas=True)
+        cpu = data.get("cpu")
+        f("cpu", self._sustain(st, "cpu", cpu is not None and cpu >= self.cpu_alert), "warn",
+          f"CPU AP cao: {cpu:.0f}%." if cpu is not None else "", "CPU AP đã bình thường.", notify_off=False)
 
 
 def _gb(b):

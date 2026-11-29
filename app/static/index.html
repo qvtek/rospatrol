@@ -58,6 +58,7 @@
           <div class="menu right hidden" id="addMenu">
             <button data-add="router"><b>Router MikroTik</b><small>Đọc qua RouterOS API</small></button>
             <button data-add="nas"><b>NAS</b><small>Synology, TrueNAS… qua SNMP</small></button>
+            <button data-add="ap"><b>AP Wi-Fi</b><small>Aruba Instant, Ruijie, Aerohive… qua SNMP</small></button>
           </div>
         </div>
       </div>
@@ -238,7 +239,8 @@
   <div class="drawer-bg" data-nclose></div>
   <form class="modal-box" id="nasForm" autocomplete="off">
     <h2 id="nTitle">Thêm NAS</h2>
-    <p class="muted small">Đọc qua SNMP v2c. Trên Synology: <b>Control Panel → Terminal &amp; SNMP → SNMP</b>, bật SNMPv1/v2c, đặt community riêng (đừng dùng <code>public</code>). Firewall DSM chỉ cho máy chạy RosPatrol vào UDP 161. NAS khác (TrueNAS, OMV…) vẫn đọc được CPU, RAM, dung lượng và mạng.</p>
+    <p class="muted small" id="nHelpAp">Đọc qua SNMP v2c. <b>Aruba Instant</b>: bật SNMP ở <b>Configuration → System → Show advanced → Monitoring</b> (hoặc SSH: <code>snmp-server community &lt;tên&gt;</code> rồi <code>commit apply</code>), nhập <b>VC IP</b> của cụm để có đủ mọi AP, mọi client. Hãng khác (Ruijie, Aerohive, UniFi…): bật SNMP v2c trong trang quản lý AP; hiện đọc được uptime, CPU/RAM, băng thông cổng. Đặt community riêng, đừng dùng <code>public</code>.</p>
+    <p class="muted small" id="nHelpNas">Đọc qua SNMP v2c. Trên Synology: <b>Control Panel → Terminal &amp; SNMP → SNMP</b>, bật SNMPv1/v2c, đặt community riêng (đừng dùng <code>public</code>). Firewall DSM chỉ cho máy chạy RosPatrol vào UDP 161. NAS khác (TrueNAS, OMV…) vẫn đọc được CPU, RAM, dung lượng và mạng.</p>
     <div class="form-grid">
       <label>Tên hiển thị *<input name="name" required placeholder="vd: DS920+ nhà"></label>
       <label>Khách hàng<select name="customer_id" id="nCustomer"></select></label>

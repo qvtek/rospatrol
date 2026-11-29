@@ -1,5 +1,13 @@
 # Lịch sử phiên bản
 
+## 0.3.6 (30/11/2026)
+
+- **Theo dõi AP Wi-Fi qua SNMP.** **+ Thêm thiết bị → AP Wi-Fi**. Thẻ AP nằm chung nhóm khách với router và NAS, có biểu đồ, cảnh báo, bảo trì, bản tin sáng như các thiết bị khác.
+  - **Aruba Instant** (AI-AP-MIB): nhập VC IP là có cả cụm. Thẻ hiện số client, client theo SSID, CPU/RAM, độ nghẽn kênh, băng thông. Chi tiết có bảng AP trong cụm (client, kênh, công suất, độ bận, noise từng radio 2.4G/5G/6G, băng thông, CPU, uptime), bảng SSID, bảng client đang kết nối (tên, IP, AP, SSID, băng tần, SNR, tốc độ, thời gian nối) có ô tìm. Biểu đồ: số client, băng thông, độ nghẽn kênh, CPU/RAM.
+  - **Hãng khác** (Ruijie, Aerohive, UniFi, TP-Link…): MIB chuẩn, có uptime, CPU/RAM nếu AP trả, băng thông cổng uplink. Nút **Xuất dữ liệu SNMP** tải về file system + IF-MIB + nhánh riêng của hãng để viết thêm bộ đọc.
+  - Cảnh báo: AP mất kết nối/có lại/khởi động lại; AP trong cụm rớt, mất khỏi cụm, khởi động lại; AP quá đông (`AP_CLIENT_ALERT`, mặc định 60 client); radio nghẽn (`AP_UTIL_ALERT`, mặc định 80%); CPU AP cao; đang hỏi AP thường thay vì VC. Đông, nghẽn, CPU phải kéo dài 3 lần đọc. Virtual Controller đổi con thì ghi nhật ký, không báo.
+  - Chưa chạy với AP thật, mới thử với agent SNMP giả lập kiểu Aruba Instant và Ruijie.
+
 ## 0.3.5 (30/11/2026)
 
 - Nút **Back** ở tab Khách hàng, Nhật ký, Cài đặt quay về tab Tổng quan thay vì rời trang. Chuyển qua lại giữa các tab đó rồi bấm Back cũng chỉ một lần là về Tổng quan. Đang mở form trong tab thì Back đóng form trước.

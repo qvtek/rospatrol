@@ -50,7 +50,8 @@ const pct = (a, b) => (a != null && b ? (a * 100) / b : null);
 const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
 const inMaint = (r) => (r.maint_until || 0) > now();
 const custName = (id) => S.customers.find((c) => c.id === id)?.name;
-const isNas = (x) => x?._kind === "nas";
+const isNas = (x) => x?._kind === "nas";          // NAS hoặc AP (thiết bị SNMP, chung API /api/nas)
+const isAp = (x) => isNas(x) && x.kind === "ap";
 const isViewer = () => S.info.role === "viewer";
 const items = () => [...S.routers, ...S.nas];
 function fmtSize(b) {
@@ -119,12 +120,13 @@ function sortRouters(list) {
 function renderSummary() {
   const rs = items().filter((r) => r.enabled);
   const nNas = S.nas.filter((n) => n.enabled).length;
+  const kinds = countLabel(rs);
   const on = rs.filter((r) => r.state?.status === "online").length;
   const down = rs.filter((r) => r.state?.status === "down").length;
   const warn = rs.filter((r) => problems(r).length && r.state?.status !== "down").length;
   const tDown = rs.reduce((a, r) => a + (r.state?.status === "online" ? r.targets_down || 0 : 0), 0);
   $("#summary").innerHTML = `
-    <div class="stat" data-f="all"><div class="v">${rs.length}</div><div class="l">${nNas ? `${rs.length - nNas} router · ${nNas} NAS` : "Router đang giám sát"}</div></div>
+    <div class="stat" data-f="all"><div class="v">${rs.length}</div><div class="l">${nNas ? kinds : "Router đang giám sát"}</div></div>
     <div class="stat ok" data-f="all"><div class="v">${on}</div><div class="l">Đang chạy</div></div>
     <div class="stat ${down ? "bad" : ""}" data-f="bad"><div class="v">${down}</div><div class="l">Mất kết nối</div></div>
     <div class="stat ${warn ? "warn" : ""}" data-f="bad"><div class="v">${warn}</div><div class="l">Cảnh báo${tDown ? ` · ${tDown} thiết bị rớt` : ""}</div></div>`;
@@ -237,14 +239,60 @@ function nasCardHTML(n, showCust) {
     </div>
   </article>`;
 }
-const anyCard = (x, showCust) => (isNas(x) ? nasCardHTML(x, showCust) : cardHTML(x, showCust));
+const anyCard = (x, showCust) => (isAp(x) ? apCardHTML(x, showCust) : isNas(x) ? nasCardHTML(x, showCust) : cardHTML(x, showCust));
+
+// ---------------- thẻ AP Wi-Fi ----------------
+function apCardHTML(n, showCust) {
+  const st = n.state || {};
+  const d = st.data || {};
+  const si = statusInfo(n);
+  const stale = st.status === "down" ? " stale" : "";
+  const sub = [showCust ? custName(n.customer_id) : null, n.site, d.vendor_name || "AP Wi-Fi",
+    d.cluster_name && d.aps_total > 1 ? null : d.model].filter(Boolean).join(" · ");
+  const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const badges = [`<span class="badge kind">AP</span>`];
+  if (d.aps_total > 1) badges.push(`<span class="badge">Cụm ${d.aps_total} AP</span>`);
+  if (d.aps_total && d.aps_up < d.aps_total) badges.push(`<span class="badge bad">${d.aps_total - d.aps_up} AP rớt</span>`);
+  if (inMaint(n)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>`);
+  if (!n.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
+  const flags = st.status === "online" ? (st.flags || []).filter((f) => !/ rớt\.$|Không thấy AP/.test(f.text)) : [];
+  const ua = S.info.ap_util_alert || 80;
+  const ssids = (d.ssids || []).slice(0, 3).map((x) => `<span>${esc(x.name)} <b>${x.clients}</b></span>`).join("");
+  return `<article class="card s-${si.cls}" data-id="${n.id}" data-kind="nas">
+    <div class="c-head">
+      <div class="grow"><div class="c-name">${esc(n.name)}</div><div class="c-sub">${esc(sub)}</div></div>
+      <span class="pill p-${si.cls}">${esc(si.text)}</span>
+    </div>
+    <div class="badges">${badges.join("")}</div>
+    ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}${!st.last_seen ? "<br>Chưa đọc được lần nào. Đã bật SNMP v2c trên AP và đúng community chưa?" : ""}</div>` : ""}
+    ${flags.length ? `<div class="c-err">${flags.slice(0, 2).map((f) => esc(f.text)).join("<br>")}</div>` : ""}
+    <div class="ap-clients${stale}">
+      <div class="big">${d.clients == null ? "–" : d.clients}<small>client</small></div>
+      ${ssids ? `<div class="ssids">${ssids}</div>` : d.clients == null && st.last_seen ? `<div class="ssids muted">Hãng này chưa đọc được số client</div>` : ""}
+    </div>
+    <div class="c-metrics${stale}">
+      ${meter("CPU", d.cpu, 100, "%", 70, 90)}
+      ${meter("RAM", d.mem_pct, 100, "%", 80, 92)}
+      ${d.util != null ? meter("Nghẽn kênh", d.util, 100, "%", ua - 15, ua) : ""}
+    </div>
+    <div class="c-traffic${stale}">
+      <span class="dn">↓ ${fmtBps(d.rx_bps)}</span><span class="up">↑ ${fmtBps(d.tx_bps)}</span>
+    </div>
+    <div class="c-foot">
+      <span>Uptime <b>${fmtDur(d.uptime_s)}</b></span>
+      ${d.aps_total ? `<span>AP <b>${d.aps_up}/${d.aps_total}</b></span>` : ""}
+      <span>24h <b>${up24}</b></span>
+      ${d.os ? `<span>${esc(String(d.os).replace(/_\d+$/, ""))}</span>` : ""}
+    </div>
+  </article>`;
+}
 
 function filteredRouters() {
   const q = S.search.trim().toLowerCase();
   let list = items();
   if (S.cust) list = list.filter((r) => String(r.customer_id || "none") === S.cust);
   if (S.filter === "bad") list = list.filter((r) => r.enabled && problems(r).length);
-  if (q) list = list.filter((r) => [r.name, r.site, r.host, custName(r.customer_id), r.state?.data?.identity, r.state?.data?.public_ip, r.state?.data?.model, isNas(r) ? "nas" : ""]
+  if (q) list = list.filter((r) => [r.name, r.site, r.host, custName(r.customer_id), r.state?.data?.identity, r.state?.data?.public_ip, r.state?.data?.model, isAp(r) ? "ap wifi " + (r.state?.data?.vendor_name || "") : isNas(r) ? "nas" : ""]
     .some((x) => String(x || "").toLowerCase().includes(q)));
   return list;
 }
@@ -289,8 +337,8 @@ function renderGroups() {
   $("#empty").classList.toggle("hidden", items().length > 0);
 }
 function countLabel(rs) {
-  const n = rs.filter(isNas).length, r = rs.length - n;
-  return [r ? `${r} router` : "", n ? `${n} NAS` : ""].filter(Boolean).join(" · ");
+  const a = rs.filter(isAp).length, n = rs.filter(isNas).length - a, r = rs.length - n - a;
+  return [r ? `${r} router` : "", n ? `${n} NAS` : "", a ? `${a} AP` : ""].filter(Boolean).join(" · ");
 }
 
 // Mỗi nhóm khách chiếm đúng số cột bằng số router của nó (tối đa cả hàng),
@@ -346,7 +394,7 @@ function renderCustomers() {
         ${down ? `<span class="pill p-down">${down} rớt</span>` : rs.length ? `<span class="pill p-online">${on}/${rs.length} chạy</span>` : ""}
       </div>
       <div class="badges">
-        <span class="badge">${c.router_count} router</span>${c.nas_count ? `<span class="badge">${c.nas_count} NAS</span>` : ""}
+        <span class="badge">${c.router_count} router</span>${c.nas_count ? `<span class="badge">${c.nas_count} NAS</span>` : ""}${c.ap_count ? `<span class="badge">${c.ap_count} AP</span>` : ""}
         ${c.tg_chat ? `<span class="badge">Nhóm Telegram riêng</span>` : ""}
         ${maint ? `<span class="badge maint">Đang bảo trì</span>` : ""}
       </div>
@@ -511,6 +559,26 @@ function nasBlocks() {
   ];
 }
 
+const fmtCount = (v) => String(Math.round(v));
+const fmtDbm = (v) => "−" + Math.abs(Math.round(v)) + " dBm";
+function apBlocks() {
+  const ua = S.info.ap_util_alert || 80;
+  return [
+    { id: "clients", title: "Số client (cả cụm)", fmt: fmtCount, short: true, optional: true, series: [
+      { key: "clients", name: "Trung bình", color: cssVar("--rx"), area: true },
+      { key: "clients_max", name: "Cao nhất", color: cssVar("--s-mem") }] },
+    { id: "traffic", title: "Băng thông Wi-Fi", fmt: fmtBps, yMinMax: 1000, note: " ", series: [
+      { key: "rx", name: "Client tải xuống", color: cssVar("--rx"), area: true },
+      { key: "tx", name: "Client tải lên", color: cssVar("--tx"), area: true, down: true }] },
+    { id: "util", title: "Độ nghẽn kênh (radio bận nhất)", fmt: fmtPct, yMax: 100, short: true, optional: true,
+      thresholds: [{ v: ua, label: `Báo nghẽn ${ua}%`, cls: "warn" }], series: [
+      { key: "util", name: "Bận", color: cssVar("--tx"), area: true }] },
+    { id: "cpu", title: "CPU / RAM (AP cao nhất)", fmt: fmtPct, yMax: 100, short: true, optional: true, series: [
+      { key: "cpu", name: "CPU", color: cssVar("--s-cpu"), area: true },
+      { key: "mem", name: "RAM", color: cssVar("--s-mem") }] },
+  ];
+}
+
 // ---------------- chi tiết router / NAS ----------------
 async function openDrawer(id, kind = "router") {
   S.open = id;
@@ -565,6 +633,8 @@ function targetsHTML(r) {
 
 async function refreshDrawer(full, chartsOnly) {
   if (!S.open) return;
+  if (S.openKind === "nas" && (S.nas.find((x) => x.id === S.open)?.kind === "ap" || S.openRouter?.kind === "ap" && S.openRouter.id === S.open))
+    return refreshAp(full, chartsOnly);
   if (S.openKind === "nas") return refreshNas(full, chartsOnly);
   const id = S.open;
   let r, hist;
@@ -734,6 +804,119 @@ async function refreshNas(full, chartsOnly) {
       <td class="r dn">${i.up ? fmtBps(i.rx_bps) : "–"}</td><td class="r up">${i.up ? fmtBps(i.tx_bps) : "–"}</td></tr>`).join("")}</tbody></table>`
     : `<p class="muted">Chưa có số liệu.</p>`;
   $("#dEvents").innerHTML = eventsHTML(n.events);
+}
+
+async function refreshAp(full, chartsOnly) {
+  const id = S.open;
+  let n, hist;
+  try {
+    [n, hist] = await Promise.all([api("GET", `/api/nas/${id}`), api("GET", `/api/nas/${id}/history?hours=${S.range}`)]);
+  } catch (e) {
+    if (full || !$("#dCharts")) $("#dBody").innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return;
+  }
+  if (S.open !== id || S.openKind !== "nas") return;
+  S.openRouter = { ...n, _kind: "nas" };
+  if (full || !$("#dCharts")) {
+    $("#dBody").innerHTML = `
+      <div id="dTop"></div>
+      <div id="dAps"></div>
+      ${historyPanelHTML(apBlocks())}
+      <div id="dClients"></div>
+      <div id="dIfs"></div>
+      <div class="panel"><div class="panel-head"><h2>Sự kiện gần đây</h2></div><div class="events" id="dEvents"></div></div>`;
+    bindRange();
+  }
+  renderHistory(hist, apBlocks());
+  if (chartsOnly) return;
+  const st = n.state || {}, d = st.data || {}, si = statusInfo(n);
+  $("#dTitle").innerHTML = `${esc(n.name)} <span class="badge kind">AP</span> <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(n) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>` : ""}`;
+  $("#dSub").textContent = [custName(n.customer_id), n.site, n.host ? `${n.host}:${n.port} (SNMP)` : ""].filter(Boolean).join(" · ");
+  $("#dMaint").textContent = inMaint(n) ? "Đang bảo trì ▾" : "Bảo trì ▾";
+  $("#dWg").classList.add("hidden");
+
+  const rc = d.radios_count || {};
+  const info = [
+    ["Hãng", d.vendor_name], ["Tên cụm", d.cluster_name], ["Model", d.aps_total > 1 ? null : d.model],
+    ["Phiên bản", d.os], ["VC IP", d.vc_ip], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
+    ["Số AP", d.aps_total ? `${d.aps_up}/${d.aps_total} đang chạy` : null],
+    ["Client", d.clients == null ? null : String(d.clients)],
+    ["Radio đang phát", d.aps_total ? ["2.4G", "5G", "6G"].filter((b) => rc[b]).map((b) => `${rc[b]} × ${b}`).join(" · ") : null],
+    ["Uptime", fmtDur(d.uptime_s)],
+    ["CPU", d.cpu == null ? null : `${Math.round(d.cpu)}%${d.aps_total > 1 ? " (AP cao nhất)" : ""}`],
+    ["RAM", d.mem_pct == null ? null : `${Math.round(d.mem_pct)}%${d.aps_total > 1 ? " (AP cao nhất)" : ""}`],
+    ["Phản hồi SNMP", d.latency_ms == null ? null : d.latency_ms + " ms"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", n.uptime_24h == null ? null : n.uptime_24h.toFixed(1) + "%"],
+  ].filter(([, v]) => v != null && v !== "");
+  const flags = st.status === "online" ? st.flags || [] : [];
+  const flagBox = flags.length ? `<div class="panel flags"><div class="panel-head"><h2>Cần xử lý</h2></div>
+    ${flags.map((f) => `<div class="flag"><i class="dot ${f.level === "down" ? "down" : "warn"}"></i>${esc(f.text)}</div>`).join("")}</div>` : "";
+  const generic = d.vendor === "generic" ? `<div class="panel"><p class="muted small">AP ${esc(d.vendor_name || "này")} chưa có bộ đọc riêng nên mới có uptime, CPU/RAM (nếu AP trả) và băng thông cổng mạng. Số client, kênh, độ nghẽn cần MIB riêng của hãng.${isViewer() ? "" : ` Bấm <b>Xuất dữ liệu SNMP</b> rồi gửi file cho người viết RosPatrol để thêm hãng này.`}</p>
+    ${isViewer() ? "" : `<a class="btn small" href="/api/nas/${n.id}/dump" download>Xuất dữ liệu SNMP</a>`}</div>` : "";
+  $("#dTop").innerHTML = `${errBoxHTML(st)}${flagBox}
+    <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
+    ${generic}
+    ${n.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(n.notes)}</div></div>` : ""}`;
+
+  // AP trong cụm + radio
+  const ua = S.info.ap_util_alert || 80;
+  const radioCell = (a, band) => {
+    const r = (a.radios || []).find((x) => x.band === band);
+    if (!r) return `<td class="muted" data-l="${band}">–</td>`;
+    if (!r.up) return `<td class="muted" data-l="${band}">tắt</td>`;
+    const hot = r.util != null && r.util >= ua;
+    return `<td data-l="${band}"><b>${esc(r.channel)}</b> <span class="muted">${r.power != null ? r.power + " dBm" : ""}</span><br>
+      <span class="${hot ? "warn-t" : "muted"}">bận ${r.util == null ? "–" : r.util + "%"}</span>
+      <span class="muted">· ${r.clients} cl${r.noise != null ? " · " + fmtDbm(r.noise) : ""}</span></td>`;
+  };
+  const aps = d.aps || [];
+  const has6 = aps.some((a) => (a.radios || []).some((r) => r.band === "6G"));
+  const apRows = aps.map((a) => `<tr>
+      <td><span class="st-dot" style="background:var(${a.up ? "--ok" : "--bad"})"></span><b>${esc(a.name)}</b>${a.conductor ? ` <span class="badge">VC</span>` : ""}
+        <div class="muted small">${esc([a.model, a.ip].filter(Boolean).join(" · "))}</div></td>
+      <td class="r" data-l="Client"><b>${a.up ? a.clients : "–"}</b></td>
+      ${radioCell(a, "2.4G")}${radioCell(a, "5G")}${has6 ? radioCell(a, "6G") : ""}
+      <td class="r" data-l="Băng thông"><span class="dn">↓ ${fmtBps(a.rx_bps)}</span><br><span class="up">↑ ${fmtBps(a.tx_bps)}</span></td>
+      <td class="r" data-l="CPU">${a.cpu == null ? "–" : Math.round(a.cpu) + "%"}<br><span class="muted">${a.mem_pct == null ? "" : "RAM " + Math.round(a.mem_pct) + "%"}</span></td>
+      <td class="r muted" data-l="Uptime">${a.up ? fmtDur(a.uptime_s) : "rớt"}</td></tr>`).join("");
+  const ssidRows = (d.ssids || []).map((x) => `<tr><td><span class="st-dot" style="background:var(${x.up ? "--ok" : "--off"})"></span>${esc(x.name)}${x.hidden ? ` <span class="badge">ẩn</span>` : ""}</td><td class="r"><b>${x.clients}</b></td></tr>`).join("");
+  $("#dAps").innerHTML = (aps.length ? `<div class="panel"><div class="panel-head"><h2>AP trong cụm</h2><span class="muted small">${d.aps_up}/${d.aps_total} đang chạy</span></div>
+      <div class="tbl-wrap"><table class="ap-tbl"><thead><tr><th>AP</th><th class="r">Client</th><th>2.4G</th><th>5G</th>${has6 ? "<th>6G</th>" : ""}<th class="r">Băng thông</th><th class="r">CPU</th><th class="r">Uptime</th></tr></thead><tbody>${apRows}</tbody></table></div></div>` : "")
+    + (ssidRows ? `<div class="panel"><div class="panel-head"><h2>SSID</h2></div><div class="tbl-wrap"><table><thead><tr><th>Tên mạng</th><th class="r">Client</th></tr></thead><tbody>${ssidRows}</tbody></table></div></div>` : "");
+
+  // client đang kết nối
+  const cl = d.clients_list || [];
+  if (!$("#clSearch")) {
+    $("#dClients").innerHTML = cl.length || d.vendor === "aruba-instant" ? `<div class="panel"><div class="panel-head wrap"><h2 class="grow">Client đang kết nối</h2>
+      <input id="clSearch" class="small-input" placeholder="Tìm tên, IP, MAC…"></div><div class="tbl-wrap" id="clTable"></div></div>` : "";
+    const inp = $("#clSearch");
+    if (inp) inp.oninput = () => renderClients(S.apClients || [], S.apClientsMore);
+  }
+  S.apClients = cl; S.apClientsMore = d.clients_more;
+  if ($("#clTable")) renderClients(cl, d.clients_more);
+
+  const ifs = d.interfaces || [];
+  $("#dIfs").innerHTML = ifs.length ? `<div class="panel"><div class="panel-head"><h2>Cổng mạng</h2><span class="muted small">${ifs.length} cổng</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Tên</th><th>Trạng thái</th><th class="r">↓ Vào</th><th class="r">↑ Ra</th></tr></thead><tbody>${ifs.map((i) => `<tr>
+      <td><span class="st-dot" style="background:var(${i.up ? "--ok" : "--off"})"></span>${esc(i.name)}${i.agg ? ` <span class="badge">tính tổng</span>` : ""}</td>
+      <td class="muted">${i.up ? "Đang chạy" : "Không chạy"}</td>
+      <td class="r dn">${i.up ? fmtBps(i.rx_bps) : "–"}</td><td class="r up">${i.up ? fmtBps(i.tx_bps) : "–"}</td></tr>`).join("")}</tbody></table></div></div>` : "";
+  $("#dEvents").innerHTML = eventsHTML(n.events);
+}
+function renderClients(cl, more) {
+  const q = ($("#clSearch")?.value || "").trim().toLowerCase();
+  const list = q ? cl.filter((c) => [c.name, c.ip, c.mac, c.ap, c.ssid, c.os].some((x) => String(x || "").toLowerCase().includes(q))) : cl;
+  const shown = list.slice(0, 300);
+  const snr = (v) => v == null ? "–" : `<span class="${v < 15 ? "bad-t" : v < 25 ? "warn-t" : ""}">${v} dB</span>`;
+  $("#clTable").innerHTML = list.length ? `<table class="cl-tbl"><thead><tr><th>Thiết bị</th><th>IP</th><th>AP</th><th>SSID</th><th class="r">SNR</th><th class="r">Tốc độ</th><th class="r">Đã nối</th></tr></thead><tbody>${shown.map((c) => `<tr>
+      <td><b>${esc(c.name || c.mac)}</b><div class="muted small">${esc([c.name ? c.mac : "", c.os].filter(Boolean).join(" · "))}</div></td>
+      <td data-l="IP">${esc(c.ip || "–")}</td><td data-l="AP">${esc(c.ap || "–")}</td>
+      <td data-l="SSID">${esc(c.ssid || "–")}${c.band ? ` <span class="badge">${c.band}</span>` : ""}</td>
+      <td class="r" data-l="SNR">${snr(c.snr)}</td>
+      <td class="r" data-l="Tốc độ">${c.tx_rate ? c.tx_rate + " Mbps" : "–"}</td>
+      <td class="r muted" data-l="Đã nối">${fmtDur(c.uptime_s)}</td></tr>`).join("")}</tbody></table>
+      ${list.length > shown.length || more ? `<p class="muted small">Đang hiện ${shown.length}/${list.length + (more || 0)} client. Gõ vào ô tìm để lọc.</p>` : ""}`
+    : `<p class="muted small">${q ? "Không có client khớp." : "Chưa có client nào."}</p>`;
 }
 
 // bảo trì
@@ -1028,11 +1211,17 @@ $("#pushSave").onclick = async (e) => {
 
 // ---------------- form NAS ----------------
 const NAS_F = ["name", "host", "port", "community", "site", "notes", "customer_id"];
-function openNasForm(n) {
+function openNasForm(n, kind) {
   S.editingNas = n || null;
+  S.formKind = n ? n.kind || "nas" : kind || "nas";
+  const ap = S.formKind === "ap";
   const f = $("#nasForm");
   f.reset();
-  $("#nTitle").textContent = n ? `Sửa ${n.name}` : "Thêm NAS";
+  $("#nTitle").textContent = n ? `Sửa ${n.name}` : ap ? "Thêm AP Wi-Fi" : "Thêm NAS";
+  $("#nHelpNas").classList.toggle("hidden", ap);
+  $("#nHelpAp").classList.toggle("hidden", !ap);
+  f.elements.name.placeholder = ap ? "vd: Wi-Fi quán" : "vd: DS920+ nhà";
+  f.elements.host.placeholder = ap ? "VC IP của cụm Aruba, vd 192.168.1.10" : "192.168.1.20";
   $("#nDelete").classList.toggle("hidden", !n);
   $("#nResult").textContent = "";
   $("#nResult").className = "test-line";
@@ -1049,6 +1238,7 @@ function nasData() {
   const f = $("#nasForm"), o = {};
   for (const k of NAS_F) o[k] = f.elements[k].value.trim();
   for (const k of ["enabled", "alerts"]) o[k] = f.elements[k].checked;
+  o.kind = S.formKind || "nas";
   return o;
 }
 $$("[data-nclose]").forEach((b) => b.onclick = () => $("#nasModal").classList.add("hidden"));
@@ -1058,7 +1248,13 @@ $("#nTest").onclick = async (e) => {
   out.className = "test-line"; out.textContent = "Đang thử…";
   try {
     const r = await api("POST", "/api/nas/test", { ...nasData(), id: S.editingNas?.id });
-    if (r.ok) { out.className = "test-line ok"; out.textContent = `✓ Đọc được: ${[r.name, r.model, r.os].filter(Boolean).join(" · ")}${r.disks ? ` · ${r.disks} ổ` : ""} · ${r.ms} ms${r.vendor === "generic" ? " (không phải Synology: chỉ có CPU, RAM, dung lượng, mạng)" : ""}`; }
+    if (r.ok && S.formKind === "ap") {
+      out.className = "test-line ok";
+      out.textContent = `✓ Đọc được: ${[r.vendor_name, r.name, r.model, r.os].filter(Boolean).join(" · ")}`
+        + (r.aps ? ` · ${r.aps} AP · ${r.clients} client` : "") + ` · ${r.ms} ms`
+        + (r.not_vc ? " — đây là AP thường, không phải Virtual Controller: hãy nhập VC IP của cụm." : "")
+        + (r.vendor === "generic" ? " (chưa có bộ đọc riêng cho hãng này: chỉ có uptime, CPU/RAM, băng thông cổng)" : "");
+    } else if (r.ok) { out.className = "test-line ok"; out.textContent = `✓ Đọc được: ${[r.name, r.model, r.os].filter(Boolean).join(" · ")}${r.disks ? ` · ${r.disks} ổ` : ""} · ${r.ms} ms${r.vendor === "generic" ? " (không phải Synology: chỉ có CPU, RAM, dung lượng, mạng)" : ""}`; }
     else { out.className = "test-line bad"; out.textContent = "✗ " + r.error; }
   } catch (err) { out.className = "test-line bad"; out.textContent = "✗ " + err.message; }
   e.target.disabled = false;
@@ -1069,14 +1265,14 @@ $("#nasForm").onsubmit = async (e) => {
     if (S.editingNas) await api("PUT", `/api/nas/${S.editingNas.id}`, nasData());
     else await api("POST", "/api/nas", nasData());
     $("#nasModal").classList.add("hidden");
-    toast(S.editingNas ? "Đã lưu" : "Đã thêm NAS, đang đọc số liệu…");
+    toast(S.editingNas ? "Đã lưu" : `Đã thêm ${S.formKind === "ap" ? "AP" : "NAS"}, đang đọc số liệu…`);
     setTimeout(loadOverview, 300);
     setTimeout(() => { loadOverview(); if (S.open) refreshDrawer(); }, 2500);
   } catch (err) { $("#nResult").className = "test-line bad"; $("#nResult").textContent = err.message; }
 };
 $("#nDelete").onclick = async () => {
   const n = S.editingNas;
-  if (!n || !confirm(`Xoá NAS "${n.name}" cùng toàn bộ lịch sử?`)) return;
+  if (!n || !confirm(`Xoá ${n.kind === "ap" ? "AP" : "NAS"} "${n.name}" cùng toàn bộ lịch sử?`)) return;
   try { await api("DELETE", `/api/nas/${n.id}`); $("#nasModal").classList.add("hidden"); closeDrawer(); loadOverview(); toast("Đã xoá"); }
   catch (err) { toast(err.message); }
 };
@@ -1101,6 +1297,7 @@ function renderSettings() {
     ["Ngưỡng CPU", i.cpu_alert + "% (3 lần liên tiếp)", "CPU_ALERT"],
     ["Ngưỡng nhiệt độ", i.temp_alert + "°C", "TEMP_ALERT"],
     ["NAS: nhiệt độ / ổ cứng / volume đầy", `${i.nas_temp_alert}°C · ${i.disk_temp_alert}°C · ${i.vol_alert}%`, "NAS_TEMP_ALERT / DISK_TEMP_ALERT / VOLUME_ALERT"],
+    ["AP: nghẽn kênh / quá đông", `${i.ap_util_alert}% · ${i.ap_client_alert ? i.ap_client_alert + " client/AP" : "tắt"} (3 lần liên tiếp)`, "AP_UTIL_ALERT / AP_CLIENT_ALERT"],
     ["Bản tin sáng", i.digest_time ? "gửi lúc " + i.digest_time : "tắt", "DIGEST_TIME"],
     ["Giữ lịch sử", i.retention_days + " ngày", "RETENTION_DAYS"],
     ["User mặc định", i.default_user || "(chưa đặt)", "ROUTER_USER / ROUTER_PASS"],
@@ -1248,7 +1445,7 @@ $("#addMenu").onclick = (e) => {
   const b = e.target.closest("[data-add]");
   if (!b) return;
   $("#addMenu").classList.add("hidden");
-  if (b.dataset.add === "nas") openNasForm(); else openForm();
+  if (b.dataset.add === "nas" || b.dataset.add === "ap") openNasForm(null, b.dataset.add); else openForm();
 };
 document.addEventListener("click", (e) => { if (!e.target.closest(".add-wrap")) $("#addMenu").classList.add("hidden"); });
 $$("[data-close]").forEach((b) => b.onclick = closeDrawer);

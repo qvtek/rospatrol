@@ -14,6 +14,7 @@ Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, d�
 - **Tài khoản chỉ xem cho khách**: khách chỉ thấy thiết bị của mình, đầu trang có thông tin KTV để gọi hoặc nhắn Zalo.
 - **Cài lên điện thoại như app** (PWA).
 - **Theo dõi NAS qua SNMP v2c**: CPU, RAM, nhiệt độ, dung lượng từng volume, băng thông. Với Synology còn đọc được tình trạng từng ổ (sức khoẻ, bad sector, nhiệt độ), RAID, quạt, nguồn và bản DSM. NAS khác (TrueNAS, OpenMediaVault…) đọc được phần chung.
+- **Theo dõi AP Wi-Fi qua SNMP v2c**: với Aruba Instant, chỉ cần VC IP là có cả cụm: từng AP, từng radio (kênh, công suất, độ nghẽn, noise), SSID, danh sách client (tên, IP, AP, băng tần, SNR, tốc độ). AP hãng khác (Ruijie, Aerohive, UniFi…) đọc được uptime, CPU/RAM, băng thông cổng; có nút xuất dữ liệu SNMP thô để thêm hãng mới.
 - **Cảnh báo** qua Telegram và/hoặc Gotify khi:
   - router mất kết nối hoặc có lại
   - router tự khởi động lại
@@ -22,6 +23,7 @@ Web tự host để giám sát nhiều router MikroTik (RouterOS) cùng lúc, d�
   - thiết bị không phản hồi
   - firmware bo mạch cũ hơn RouterOS
   - NAS: ổ hỏng hoặc sắp hỏng, mất ổ, RAID suy giảm/hỏng, volume sắp đầy, NAS nóng, ổ nóng, quạt hoặc nguồn lỗi
+  - AP: AP trong cụm rớt hoặc khởi động lại, AP quá đông client, sóng nghẽn, CPU AP cao
 - Mỗi khách có thể có **nhóm Telegram riêng**.
 - **Chế độ bảo trì**: tạm tắt cảnh báo khi đang sửa ở chỗ khách. Hết giờ mà router vẫn rớt thì nhắn bù.
 - **Bản tin sáng**: tổng hợp sự cố 24 giờ qua.
@@ -154,6 +156,16 @@ RosPatrol chỉ nói được SNMP v2c, vì v3 cần mã hoá AES/DES mà thư v
 
 Synology đọc được thêm (MIB riêng `1.3.6.1.4.1.6574`): tình trạng và sức khoẻ từng ổ, bad sector, tuổi thọ SSD, RAID/Storage Pool, quạt, nguồn, có bản DSM mới hay không. Dung lượng volume lấy từ bảng RAID (số 64-bit), nên volume lớn hơn 8 TB vẫn đúng.
 
+## AP Wi-Fi
+
+Bấm **+ Thêm thiết bị → AP Wi-Fi**, nhập IP và community SNMP rồi bấm **Thử kết nối**.
+
+- **Aruba Instant:** bật SNMP ở **Configuration → System → Show advanced → Monitoring** (hoặc SSH: `configure terminal`, `snmp-server community <tên>`, `exit`, `commit apply`). Nhập **VC IP** của cụm (đặt ở **Configuration → System → General → Virtual Controller IP**): Virtual Controller giữ số liệu của cả cụm, và VC IP luôn đi theo con đang làm VC nên AP nào chết cũng không mất. Nhập IP của một AP thường thì RosPatrol sẽ báo. Aruba Instant On không có SNMP.
+- **Hãng khác:** bật SNMP v2c trong trang quản lý AP. Hiện đọc được uptime, CPU/RAM (nếu AP trả), băng thông cổng uplink. Số client, kênh, độ nghẽn cần MIB riêng: mở chi tiết AP, bấm **Xuất dữ liệu SNMP**, gửi file đó để thêm hãng.
+- AP ở mạng khách (sau router): forward UDP 161 trên router về AP/VC IP, chỉ cho IP nhà vào, hoặc đi qua VPN.
+
+Ngưỡng cảnh báo: `AP_UTIL_ALERT` (độ nghẽn kênh của một radio, mặc định 80%) và `AP_CLIENT_ALERT` (số client trên một AP, mặc định 60, đặt 0 để tắt). Cả hai phải vượt 3 lần đọc liên tiếp mới báo.
+
 ## Thông báo
 
 - **Telegram:**
@@ -178,6 +190,8 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 | `NAS_TEMP_ALERT` | 70 | ngưỡng nhiệt độ NAS °C |
 | `DISK_TEMP_ALERT` | 55 | ngưỡng nhiệt độ từng ổ cứng °C |
 | `VOLUME_ALERT` | 90 | báo khi volume dùng quá bao nhiêu % |
+| `AP_UTIL_ALERT` | 80 | báo khi một radio của AP bận quá bao nhiêu % |
+| `AP_CLIENT_ALERT` | 60 | báo khi một AP có quá bao nhiêu client; 0 = tắt |
 | `RETENTION_DAYS` | 14 | số ngày giữ lịch sử |
 | `DIGEST_TIME` | 08:00 | giờ gửi bản tin sáng; trống thì tắt |
 | `TZ` | Asia/Ho_Chi_Minh | múi giờ |
@@ -200,6 +214,6 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 
 ## English summary
 
-RosPatrol is a self-hosted web app that monitors a fleet of MikroTik RouterOS devices through the RouterOS API, with no agent or script on the routers. It shows resources, WAN traffic, interfaces, DHCP and Wi-Fi clients, pings devices and WAN lines from each router, monitors NAS boxes over SNMP v2c (Synology disks, RAID and volumes in detail; generic Linux NAS for CPU, RAM, storage and traffic), groups everything by customer, and sends alerts to Telegram or Gotify (down/up, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware, failing disk, degraded RAID, volume almost full), with maintenance windows and a daily digest. Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI is currently in Vietnamese.
+RosPatrol is a self-hosted web app that monitors a fleet of MikroTik RouterOS devices through the RouterOS API, with no agent or script on the routers. It shows resources, WAN traffic, interfaces, DHCP and Wi-Fi clients, pings devices and WAN lines from each router, monitors NAS boxes over SNMP v2c (Synology disks, RAID and volumes in detail; generic Linux NAS for CPU, RAM, storage and traffic) and Wi-Fi access points (Aruba Instant clusters in full: per-AP radios, channel utilisation, SSIDs and clients; other vendors via standard MIBs), groups everything by customer, and sends alerts to Telegram or Gotify (down/up, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware, failing disk, degraded RAID, volume almost full), with maintenance windows and a daily digest. Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI is currently in Vietnamese.
 
 Quick start: `docker run -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest`

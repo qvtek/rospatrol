@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import collector
+import apcollector
 import nascollector
 import pushmode
 import sslsetup
@@ -24,10 +25,11 @@ from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
+from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 
 CFG = dict(os.environ)
 
@@ -66,9 +68,21 @@ if DEMO:
     demo.seed(store)
     POLL = demo.poll_router
     POLL_NAS = demo.poll_nas
+    POLL_AP = demo.poll_ap
 else:
     POLL = collector.poll_router
     POLL_NAS = nascollector.poll_nas
+    POLL_AP = apcollector.poll_ap
+
+
+def poll_snmp(dev, **kw):
+    """NAS và AP Wi-Fi dùng chung bảng `nas` (cột kind), mỗi loại một bộ đọc riêng."""
+    return (POLL_AP if dev.get("kind") == "ap" else POLL_NAS)(dev, **kw)
+
+
+def forget_snmp(did):
+    nascollector.forget(did)
+    apcollector.forget(did)
 
 pool = ThreadPoolExecutor(max_workers=int(CFG.get("WORKERS", 8)))
 _poll_locks = {}
@@ -120,14 +134,14 @@ def poll_nas_one(nas):
     if not lock.acquire(blocking=False):
         return
     try:
-        res = POLL_NAS(nas)
+        res = poll_snmp(nas)
         nas = store.nas(nas["id"])
         if not nas:
             return
         store.add_nas_sample(nas["id"], res)
         monitor.process_nas(nas, res)
     except Exception as e:  # noqa: BLE001
-        print(f"[poll] NAS {nas['name']}: {e!r}", flush=True)
+        print(f"[poll] {nas.get('kind') or 'nas'} {nas['name']}: {e!r}", flush=True)
     finally:
         lock.release()
 
@@ -261,6 +275,7 @@ def public_router(r, with_state=True, uptime=None, detail=False):
 def public_nas(n, with_state=True, uptime=None, detail=False):
     out = {k: n.get(k) for k in NAS_FIELDS if k != "community"}
     out["id"] = n["id"]
+    out["kind"] = n.get("kind") or "nas"
     out["has_community"] = bool(n.get("community"))
     out["password_error"] = bool(n.get("password_error"))
     out["maint_until"] = n.get("maint_until") or 0
@@ -271,7 +286,9 @@ def public_nas(n, with_state=True, uptime=None, detail=False):
             st["status"] = "disabled"
         st["flags"] = list((st.get("flags") or {}).values())
         if not detail and st.get("data"):
-            st["data"] = {k: v for k, v in st["data"].items() if k not in ("interfaces", "descr")}
+            st["data"] = {k: v for k, v in st["data"].items() if k not in ("interfaces", "descr", "clients_list")}
+            if st["data"].get("aps"):
+                st["data"]["aps"] = [{k: v for k, v in a.items() if k != "radios"} for a in st["data"]["aps"]]
         out["state"] = st
         if uptime is not None:
             out["uptime_24h"] = uptime.get(n["id"])
@@ -290,13 +307,16 @@ def clean_nas_input(body, partial=False):
             v = int(v) if v not in (None, "", 0, "0") else None
         elif f in ("enabled", "alerts"):
             v = _bool(v)
+        elif f == "kind":
+            v = "ap" if v == "ap" else "nas"
         else:
             v = str(v or "").strip()
         data[f] = v
+    label = "AP" if data.get("kind") == "ap" else "NAS"
     if not partial and (not data.get("name") or not data.get("host")):
-        raise ValueError("Cần nhập tên và địa chỉ NAS")
+        raise ValueError(f"Cần nhập tên và địa chỉ {label}")
     if "host" in data and not re.match(r"^[A-Za-z0-9.\-:\[\]]+$", data["host"]):
-        raise ValueError("Địa chỉ NAS không hợp lệ")
+        raise ValueError(f"Địa chỉ {label} không hợp lệ")
     if data.get("customer_id") and not store.customer(data["customer_id"]):
         raise ValueError("Khách hàng không tồn tại")
     return data
@@ -533,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
                 "cpu_alert": monitor.cpu_alert, "temp_alert": monitor.temp_alert, "auth": True,
                 "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
                 "vol_alert": monitor.vol_alert, "retention_days": RETENTION_DAYS, "now": time.time(),
+                "ap_util_alert": monitor.ap_util_alert, "ap_client_alert": monitor.ap_client_alert,
                 "role": "viewer", "username": v["username"], "customer": cust["name"] if cust else "",
                 "tech": tech_info()})
         own_r = {r["id"]: r for r in store.routers() if r.get("customer_id") == cid}
@@ -578,6 +599,7 @@ class Handler(BaseHTTPRequestHandler):
                 "default_user": DEFAULTS["user"], "retention_days": RETENTION_DAYS,
                 "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
                 "vol_alert": monitor.vol_alert, "role": "admin", "tech": tech_info(),
+                "ap_util_alert": monitor.ap_util_alert, "ap_client_alert": monitor.ap_client_alert,
                 "digest_time": DIGEST_TIME, "now": time.time(),
             })
 
@@ -785,7 +807,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/nas" and method == "POST":
             nid = store.add_nas(clean_nas_input(self._json()))
             n = store.nas(nid)
-            store.add_event(None, "info", "added", f"Thêm NAS {n['name']} ({n['host']})", nas_id=nid)
+            store.add_event(None, "info", "added", f"Thêm {'AP' if n.get('kind') == 'ap' else 'NAS'} {n['name']} ({n['host']})",
+                            nas_id=nid)
             if n["enabled"]:
                 pool.submit(poll_nas_one, n)
             return self._send(201, public_nas(n))
@@ -797,7 +820,7 @@ class Handler(BaseHTTPRequestHandler):
         nid, sub = int(m.group(1)), m.group(2)
         n = store.nas(nid)
         if not n:
-            return self._send(404, {"error": "không có NAS này"})
+            return self._send(404, {"error": "không có thiết bị này"})
         if sub is None and method == "GET":
             out = public_nas(n, uptime=store.nas_uptime_pct(24), detail=True)
             out["events"] = store.events(50, nas_id=nid)
@@ -806,8 +829,9 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json()
             if not body.get("community"):
                 body.pop("community", None)  # để trống = giữ community cũ
+            body.pop("kind", None)  # không đổi loại thiết bị sau khi tạo
             store.update_nas(nid, clean_nas_input(body, partial=True))
-            nascollector.forget(nid)
+            forget_snmp(nid)
             n = store.nas(nid)
             if n["enabled"]:
                 pool.submit(poll_nas_one, n)
@@ -815,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
         if sub is None and method == "DELETE":
             store.delete_nas(nid)
             monitor.forget_nas(nid)
-            nascollector.forget(nid)
+            forget_snmp(nid)
             return self._send(200, {"ok": True})
         if sub == "/history" and method == "GET":
             hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
@@ -823,6 +847,17 @@ class Handler(BaseHTTPRequestHandler):
         if sub == "/poll" and method == "POST":
             poll_nas_one(n)
             return self._send(200, public_nas(store.nas(nid), detail=True))
+        if sub == "/dump" and method == "GET":
+            # dữ liệu SNMP thô (system, IF-MIB, nhánh riêng của hãng) để thêm hỗ trợ hãng mới
+            if DEMO:
+                return self._send(200, "# chế độ demo: không có AP thật\n", "text/plain; charset=utf-8")
+            try:
+                txt = apcollector.dump(n)
+            except (OSError, SNMPError) as e:
+                return self._send(502, {"error": f"không đọc được: {e}"})
+            fname = re.sub(r"[^A-Za-z0-9_.-]+", "-", n["name"]) or "device"
+            return self._send(200, txt, "text/plain; charset=utf-8",
+                              headers={"Content-Disposition": f'attachment; filename="snmp-{fname}.txt"'})
         if sub == "/maintenance" and method == "POST":
             until = self._nas_maint([nid], self._json())
             return self._send(200, {"ok": True, "maint_until": until})
@@ -847,17 +882,26 @@ class Handler(BaseHTTPRequestHandler):
         comm = body.get("community") or ""
         if body.get("id") and not comm:
             comm = (store.nas(int(body["id"])) or {}).get("community", "")
+        kind = "ap" if body.get("kind") == "ap" else "nas"
+        if body.get("id"):
+            kind = (store.nas(int(body["id"])) or {}).get("kind") or kind
         if DEMO:
+            if kind == "ap":
+                return self._send(200, {"ok": True, "name": "demo-ap", "model": "AP-325", "os": "8.10.0.12",
+                                        "vendor": "aruba-instant", "vendor_name": "Aruba Instant", "aps": 3,
+                                        "clients": 41, "ms": 4})
             return self._send(200, {"ok": True, "name": "demo-nas", "model": "DS920+", "os": "DSM 7.2.2", "ms": 3})
         t0 = time.time()
-        res = nascollector.poll_nas({"id": -1, "host": host, "port": int(body.get("port") or 161),
-                                     "community": comm or "public"}, timeout=3)
-        nascollector.forget(-1)
+        dev = {"id": -1, "host": host, "port": int(body.get("port") or 161), "community": comm or "public", "kind": kind}
+        res = (apcollector.poll_ap if kind == "ap" else nascollector.poll_nas)(dev, timeout=3)
+        forget_snmp(-1)
         if not res["ok"]:
             return self._send(200, {"ok": False, "error": res["error"]})
         return self._send(200, {"ok": True, "name": res.get("sys_name"), "model": res.get("model"),
                                 "os": res.get("os"), "disks": len(res.get("disks") or []),
-                                "vendor": res.get("vendor"), "ms": round((time.time() - t0) * 1000)})
+                                "vendor": res.get("vendor"), "vendor_name": res.get("vendor_name"),
+                                "aps": res.get("aps_total"), "clients": res.get("clients"),
+                                "not_vc": res.get("not_vc"), "ms": round((time.time() - t0) * 1000)})
 
     # ---------- WireGuard ----------
     def _wg_settings(self):
