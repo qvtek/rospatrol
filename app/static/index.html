@@ -43,13 +43,18 @@
           <button data-f="all" class="on">Tất cả</button>
           <button data-f="bad">Có vấn đề</button>
         </div>
-        <button class="btn" id="addNasBtn">+ NAS</button>
-        <button class="btn primary" id="addBtn">+ Thêm router</button>
+        <div class="menu-wrap add-wrap">
+          <button class="btn primary" id="addBtn" aria-haspopup="true">+ Thêm<span class="wide-only"> thiết bị</span> ▾</button>
+          <div class="menu right hidden" id="addMenu">
+            <button data-add="router"><b>Router MikroTik</b><small>Đọc qua RouterOS API</small></button>
+            <button data-add="nas"><b>NAS</b><small>Synology, TrueNAS… qua SNMP</small></button>
+          </div>
+        </div>
       </div>
       <div id="groups"></div>
       <div class="empty hidden" id="empty">
         <h3>Chưa có router nào</h3>
-        <p>Bấm <b>+ Thêm router</b>, nhập IP của router (vd 10.11.12.101) và user API chỉ đọc. NAS thì bấm <b>+ NAS</b>.</p>
+        <p>Bấm <b>+ Thêm thiết bị → Router MikroTik</b>, nhập IP của router (vd 10.11.12.101) và user API chỉ đọc. NAS thì chọn <b>NAS</b>.</p>
       </div>
     </section>
 

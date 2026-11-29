@@ -1104,8 +1104,14 @@ function setFilter(f) {
 $("#filter").onclick = (e) => { const b = e.target.closest("button"); if (b) setFilter(b.dataset.f); };
 $("#summary").onclick = (e) => { const s = e.target.closest(".stat"); if (s) setFilter(s.dataset.f); };
 $("#groups").onclick = (e) => { const c = e.target.closest(".card"); if (c) openDrawer(+c.dataset.id, c.dataset.kind); };
-$("#addBtn").onclick = () => openForm();
-$("#addNasBtn").onclick = () => openNasForm();
+$("#addBtn").onclick = (e) => { e.stopPropagation(); $("#addMenu").classList.toggle("hidden"); };
+$("#addMenu").onclick = (e) => {
+  const b = e.target.closest("[data-add]");
+  if (!b) return;
+  $("#addMenu").classList.add("hidden");
+  if (b.dataset.add === "nas") openNasForm(); else openForm();
+};
+document.addEventListener("click", (e) => { if (!e.target.closest(".add-wrap")) $("#addMenu").classList.add("hidden"); });
 $$("[data-close]").forEach((b) => b.onclick = closeDrawer);
 $$("[data-mclose]").forEach((b) => b.onclick = closeForm);
 document.addEventListener("keydown", (e) => {

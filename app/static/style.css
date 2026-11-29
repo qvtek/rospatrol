@@ -119,6 +119,12 @@ main { max-width: 1440px; margin: 0 auto; padding: 18px 20px 60px; }
   background: var(--card); color: var(--text); font: inherit;
 }
 .toolbar .btn.primary { margin-left: auto; }
+.toolbar .add-wrap { margin-left: auto; }
+.toolbar .add-wrap .btn.primary { margin-left: 0; }
+.menu.right { right: 0; left: auto; }
+#addMenu { min-width: 240px; }
+#addMenu button { display: flex; flex-direction: column; gap: 1px; padding: 9px 12px; }
+#addMenu small { color: var(--muted); font-size: 12px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
 .seg button { border: 0; background: none; color: var(--muted); padding: 7px 12px; font: inherit; font-weight: 600; cursor: pointer; }
 .seg button.on { background: var(--card-2); color: var(--text); }
@@ -461,4 +467,14 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
   .ubars { gap: 1px; }
   .chart { height: 160px; }
   .chart.short { height: 120px; }
+}
+
+@media (max-width: 760px) {
+  .wide-only { display: none; }
+  .menu.right { right: 0; left: auto; }
+  /* điện thoại: nút Thêm nằm cùng hàng ô tìm kiếm */
+  .toolbar input[type=search] { flex: 1 1 calc(100% - 120px); min-width: 0; order: 0; }
+  .toolbar .add-wrap { order: 1; margin-left: 0; }
+  .toolbar .select { order: 2; }
+  .toolbar .seg { order: 3; }
 }

@@ -80,7 +80,7 @@ Kiểm tra từ máy chủ: `nc -zv -w 3 IP_ROUTER 8728`. Báo `succeeded` là �
 
 ### 3. Thêm router trên web
 
-Bấm **+ Thêm router**, nhập tên và IP của router. Để trống User/Mật khẩu thì app dùng `ROUTER_USER` / `ROUTER_PASS`. Bấm **Thử kết nối** trước khi lưu.
+Bấm **+ Thêm thiết bị → Router MikroTik**, nhập tên và IP của router. Để trống User/Mật khẩu thì app dùng `ROUTER_USER` / `ROUTER_PASS`. Bấm **Thử kết nối** trước khi lưu.
 
 Router ở mạng khác (nhà khách, chi nhánh) thì dùng phần **Router ở xa (WireGuard)** bên dưới.
 
@@ -93,7 +93,7 @@ Router nằm sau modem nhà mạng, IP động, không mở cổng được. Cá
    - IP công cộng hoặc DDNS của router trung tâm
    - dải đường hầm, mặc định `10.11.12.0/24`
    - IP máy chạy RosPatrol
-2. **+ Thêm router** → chọn **Router ở xa (WireGuard)**, nhập tên và khách → **Tạo lệnh**. App tự làm mấy việc sau:
+2. **+ Thêm thiết bị → Router MikroTik** → chọn **Router ở xa (WireGuard)**, nhập tên và khách → **Tạo lệnh**. App tự làm mấy việc sau:
    - chọn IP đường hầm còn trống
    - tạo cặp khoá WireGuard cho router đó
    - tạo user API chỉ đọc với mật khẩu riêng
@@ -119,7 +119,7 @@ Mỗi chu kỳ router ping 3 gói. Mất hết 3 gói trong 2 lần liên tiếp
 
 ## NAS
 
-Bấm **+ NAS** ở trang Tổng quan, nhập IP và community SNMP rồi bấm **Thử kết nối**.
+Bấm **+ Thêm thiết bị → NAS** ở trang Tổng quan, nhập IP và community SNMP rồi bấm **Thử kết nối**.
 
 Bật SNMP trên Synology: **Control Panel → Terminal & SNMP → SNMP**, tick **SNMPv1, SNMPv2c**, đặt community riêng (đừng để `public`). Trong **Control Panel → Security → Firewall**, chỉ cho IP máy chạy RosPatrol vào UDP 161.
 

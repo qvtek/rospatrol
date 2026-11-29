@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.1 (29/11/2026)
+
+- Gộp 2 nút **+ NAS** và **+ Thêm router** thành một nút **+ Thêm thiết bị**, bấm vào chọn Router MikroTik hoặc NAS. Trên điện thoại nút ghi gọn **+ Thêm** và nằm cùng hàng ô tìm kiếm, bớt một hàng.
+
 ## 0.3.0 (29/11/2026)
 
 - **Theo dõi NAS qua SNMP v2c.** Nút **+ NAS** ở trang Tổng quan. Thẻ NAS nằm chung nhóm khách với router, có CPU, RAM, nhiệt độ, thanh dung lượng volume, băng thông, số ổ còn tốt. Trang chi tiết NAS có bảng ổ cứng (trạng thái, sức khoẻ, nhiệt độ, bad sector, tuổi thọ SSD), bảng Storage Pool / Volume, cổng mạng và biểu đồ.
