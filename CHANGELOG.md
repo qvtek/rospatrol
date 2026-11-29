@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.3.7 (30/11/2026)
+
+- **Bố cục Tổng quan theo khung từng khách.** Mỗi khách là một khung riêng có viền, nền xám nhạt; viền trên xanh/vàng/đỏ theo tình trạng chung. Tiêu đề khung có tên khách, nhãn Ổn / x cảnh báo / x mất kết nối, địa chỉ (lấy từ ô Địa điểm của các thiết bị), người liên hệ, số router/NAS/AP.
+- Mọi thiết bị của khách cùng một địa chỉ thì thẻ không ghi lại địa chỉ, chỉ còn model.
+- Trong khung, thẻ xếp cố định: router → NAS → AP, cùng loại theo tên; không nhảy chỗ khi trạng thái đổi.
+- Khách ít thiết bị vẫn nằm cạnh nhau trên một hàng; điện thoại xếp dọc.
+
 ## 0.3.6 (30/11/2026)
 
 - **Theo dõi AP Wi-Fi qua SNMP.** **+ Thêm thiết bị → AP Wi-Fi**. Thẻ AP nằm chung nhóm khách với router và NAS, có biểu đồ, cảnh báo, bảo trì, bản tin sáng như các thiết bị khác.

@@ -140,13 +140,13 @@ function meter(label, value, max, unit, hi, crit) {
     <div class="bar"><i class="${cls}" style="width:${p}%"></i></div></div>`;
 }
 
-function cardHTML(r, showCust) {
+function cardHTML(r, showCust, hideSite) {
   const st = r.state || {};
   const d = st.data || {};
   const si = statusInfo(r);
   const memP = pct(d.mem_used, d.mem_total);
   const stale = st.status === "down" ? " stale" : "";
-  const sub = [showCust ? custName(r.customer_id) : null, r.site, d.model].filter(Boolean).join(" · ") || r.host;
+  const sub = [showCust ? custName(r.customer_id) : null, hideSite ? null : r.site, d.model].filter(Boolean).join(" · ") || r.host;
   const tempHi = S.info.temp_alert || 75;
   const up24 = r.uptime_24h == null ? "–" : r.uptime_24h.toFixed(r.uptime_24h >= 99.95 ? 0 : 1) + "%";
   const badges = [];
@@ -188,13 +188,13 @@ function cardHTML(r, showCust) {
   </article>`;
 }
 
-function nasCardHTML(n, showCust) {
+function nasCardHTML(n, showCust, hideSite) {
   const st = n.state || {};
   const d = st.data || {};
   const si = statusInfo(n);
   const memP = pct(d.mem_used, d.mem_total);
   const stale = st.status === "down" ? " stale" : "";
-  const sub = [showCust ? custName(n.customer_id) : null, n.site, d.model || "NAS"].filter(Boolean).join(" · ");
+  const sub = [showCust ? custName(n.customer_id) : null, hideSite ? null : n.site, d.model || "NAS"].filter(Boolean).join(" · ");
   const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
   const badges = [`<span class="badge kind">NAS</span>`];
   if (inMaint(n)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>`);
@@ -239,15 +239,15 @@ function nasCardHTML(n, showCust) {
     </div>
   </article>`;
 }
-const anyCard = (x, showCust) => (isAp(x) ? apCardHTML(x, showCust) : isNas(x) ? nasCardHTML(x, showCust) : cardHTML(x, showCust));
+const anyCard = (x, showCust, hideSite) => (isAp(x) ? apCardHTML(x, showCust, hideSite) : isNas(x) ? nasCardHTML(x, showCust, hideSite) : cardHTML(x, showCust, hideSite));
 
 // ---------------- thẻ AP Wi-Fi ----------------
-function apCardHTML(n, showCust) {
+function apCardHTML(n, showCust, hideSite) {
   const st = n.state || {};
   const d = st.data || {};
   const si = statusInfo(n);
   const stale = st.status === "down" ? " stale" : "";
-  const sub = [showCust ? custName(n.customer_id) : null, n.site, d.vendor_name || "AP Wi-Fi",
+  const sub = [showCust ? custName(n.customer_id) : null, hideSite ? null : n.site, d.vendor_name || "AP Wi-Fi",
     d.cluster_name && d.aps_total > 1 ? null : d.model].filter(Boolean).join(" · ");
   const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
   const badges = [`<span class="badge kind">AP</span>`];
@@ -320,21 +320,38 @@ function renderGroups() {
     for (const k of keys) {
       const rs = groups.get(k);
       const c = S.customers.find((x) => x.id === k);
-      const down = rs.filter((r) => r.state?.status === "down").length;
+      const down = rs.filter((r) => r.enabled && r.state?.status === "down").length;
       const bad = rs.filter((r) => r.enabled && problems(r).length && r.state?.status !== "down").length;
-      html += `<div class="group" data-n="${rs.length}">
+      // địa chỉ của khách: các địa điểm khác nhau của thiết bị trong nhóm, nhiều nhất lên trước
+      const sites = new Map();
+      for (const r of rs) if (r.site) sites.set(r.site, (sites.get(r.site) || 0) + 1);
+      const siteList = [...sites.entries()].sort((a, b) => b[1] - a[1]).map(([x]) => x);
+      const oneSite = siteList.length === 1 && rs.every((r) => !r.site || r.site === siteList[0]);
+      const contact = c ? [c.contact, c.phone].filter(Boolean).join(" ") : "";
+      const st = down ? `<span class="g-st bad">${down} mất kết nối</span>` : bad ? `<span class="g-st warn">${bad} cảnh báo</span>`
+        : rs.some((r) => r.enabled && r.state?.status === "online") ? `<span class="g-st ok">Ổn</span>` : "";
+      html += `<section class="group box ${down ? "g-bad" : bad ? "g-warn" : ""}" data-n="${rs.length}">
         <div class="g-head">
-          <h3>${c ? esc(c.name) : "Chưa gán khách"}</h3>
-          <span class="muted small">${countLabel(rs)}${c?.phone ? " · " + esc(c.contact ? c.contact + " " : "") + esc(c.phone) : ""}</span>
-          ${down ? `<span class="badge bad">${down} rớt</span>` : ""}${bad ? `<span class="badge warn">${bad} cảnh báo</span>` : ""}
+          <div class="g-title"><h3>${c ? esc(c.name) : "Chưa gán khách"}</h3>${st}</div>
+          <div class="g-meta">
+            ${siteList.length ? `<span class="g-addr">📍 ${esc(siteList.join(" · "))}</span>` : ""}
+            ${contact ? `<span>☎ ${esc(contact)}</span>` : ""}
+            <span>${countLabel(rs)}</span>
+          </div>
         </div>
-        <div class="grid">${sortRouters(rs).map((r) => anyCard(r, false)).join("")}</div></div>`;
+        <div class="grid">${sortGroup(rs).map((r) => anyCard(r, false, oneSite)).join("")}</div></section>`;
     }
   }
   $("#groups").classList.toggle("flow", grouped);
   $("#groups").innerHTML = html;
   fitGroups();
   $("#empty").classList.toggle("hidden", items().length > 0);
+}
+// trong một khách: router → NAS → AP, cùng loại thì theo tên; vị trí thẻ cố định, không nhảy theo trạng thái
+const KIND_ORDER = (r) => (isAp(r) ? 2 : isNas(r) ? 1 : 0);
+function sortGroup(list) {
+  return [...list].sort((a, b) => KIND_ORDER(a) - KIND_ORDER(b) || (a.enabled ? 0 : 1) - (b.enabled ? 0 : 1)
+    || a.name.localeCompare(b.name, "vi"));
 }
 function countLabel(rs) {
   const a = rs.filter(isAp).length, n = rs.filter(isNas).length - a, r = rs.length - n - a;
@@ -352,6 +369,7 @@ function fitGroups() {
   for (const g of box.querySelectorAll(".group")) {
     const n = Math.min(+g.dataset.n || 1, cols);
     g.style.gridColumn = n >= cols ? "1 / -1" : `span ${n}`;
+    g.querySelector(".grid").style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
   }
 }
 addEventListener("resize", fitGroups);

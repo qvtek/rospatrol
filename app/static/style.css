@@ -377,26 +377,33 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
   #dTargets tr.click:active { background: var(--card-2); }
 }
 
-/* ---------- 0.2.5: nhóm khách nối tiếp nhau theo hàng ngang ---------- */
+/* ---------- 0.3.7: mỗi khách là một khung riêng; khung nhỏ nằm cạnh nhau theo hàng ngang ---------- */
 #groups.flow {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 22px 12px;
+  gap: 16px 14px; align-items: start;
 }
-/* số cột mỗi nhóm chiếm do fitGroups() trong app.js đặt; thẻ thẳng cột nhờ subgrid */
-#groups.flow .group {
-  margin: 0; min-width: 0; display: grid; grid-template-columns: subgrid;
-  grid-template-rows: auto 1fr;
+/* số cột mỗi khung chiếm (= số thiết bị, tối đa cả hàng) do fitGroups() trong app.js đặt */
+.group.box {
+  margin: 0; min-width: 0; background: var(--off-bg); border: 1px solid var(--line);
+  border-top: 3px solid var(--ok); border-radius: 14px; padding: 10px 10px 10px;
 }
-#groups.flow .group > .g-head,
-#groups.flow .group > .grid { grid-column: 1 / -1; }
-#groups.flow .group > .grid { grid-template-columns: subgrid; align-items: stretch; }
-#groups.flow .g-head { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
-#groups.flow .g-head > * { white-space: nowrap; flex-shrink: 0; }
-#groups.flow .g-head > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.group.box.g-warn { border-top-color: var(--warn); }
+.group.box.g-bad { border-top-color: var(--bad); }
+.group.box > .grid { gap: 10px; }
+.group.box .g-head { display: block; margin: 2px 4px 10px; }
+.g-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.g-title h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-st { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }
+.g-st.ok { color: var(--ok); background: var(--ok-bg); }
+.g-st.warn { color: var(--warn); background: var(--warn-bg); }
+.g-st.bad { color: var(--bad); background: var(--bad-bg); }
+.g-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.g-meta .g-addr { color: var(--text); font-weight: 550; }
 @media (max-width: 760px) {
-  #groups.flow { grid-template-columns: 1fr; }
-  #groups.flow .g-head { flex-wrap: wrap; }
-  #groups.flow .g-head > .muted { white-space: normal; }
+  #groups.flow { grid-template-columns: 1fr; gap: 14px; }
+  .group.box { padding: 8px; }
+  .group.box > .grid { grid-template-columns: 1fr !important; }
+}
 }
 
 /* ---------- 0.3.0: NAS + biểu đồ mới ---------- */
