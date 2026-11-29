@@ -521,3 +521,8 @@ body.viewer .admin-only { display: none !important; }
 .panel-head.wrap { flex-wrap: wrap; }
 .panel-head.wrap h2 { flex: 1 0 auto; }
 a.btn { text-decoration: none; }
+/* bảng chi tiết toàn màn hình (nút ⤢) */
+.drawer.full .drawer-body { width: 100%; }
+.drawer.full .drawer-head, .drawer.full .drawer-content { padding-left: max(20px, calc((100% - 1400px) / 2)); padding-right: max(20px, calc((100% - 1400px) / 2)); }
+@media (max-width: 900px) { .d-wide-btn { display: none; } }
+.drawer.full .drawer-content { zoom: 1.1; }

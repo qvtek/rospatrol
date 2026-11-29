@@ -608,6 +608,17 @@ async function openDrawer(id, kind = "router") {
   $("#dSub").textContent = "";
   await refreshDrawer(true);
 }
+// nút ⤢: bảng chi tiết chiếm toàn màn hình (nhớ lựa chọn trên trình duyệt này)
+function setDrawerFull(on) {
+  $("#drawer").classList.toggle("full", on);
+  const b = $("#dWide");
+  b.textContent = on ? "⤡" : "⤢";
+  b.title = on ? "Thu nhỏ lại" : "Xem toàn màn hình";
+  try { localStorage.setItem("rp_drawer_full", on ? "1" : ""); } catch (e) { /* không lưu được thì thôi */ }
+}
+$("#dWide").onclick = () => setDrawerFull(!$("#drawer").classList.contains("full"));
+try { setDrawerFull(localStorage.getItem("rp_drawer_full") === "1"); } catch (e) { setDrawerFull(false); }
+
 function closeDrawer() { S.open = null; Charts.reset(); $("#drawer").classList.add("hidden"); }
 const openObj = () => (S.openKind === "nas" ? S.nas : S.routers).find((r) => r.id === S.open);
 const apiBase = () => (S.openKind === "nas" ? `/api/nas/${S.open}` : `/api/routers/${S.open}`);
@@ -856,7 +867,7 @@ async function refreshAp(full, chartsOnly) {
   const rc = d.radios_count || {};
   const info = [
     ["Hãng", d.vendor_name], ["Tên cụm", d.cluster_name], ["Model", d.aps_total > 1 ? null : d.model],
-    ["Phiên bản", d.os], ["VC IP", d.vc_ip], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
+    ["Phiên bản", d.os], ["VC IP", d.vc_ip && d.vc_ip !== "0.0.0.0" ? d.vc_ip : (d.aps_total ? "chưa đặt" : null)], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
     ["Số AP", d.aps_total ? `${d.aps_up}/${d.aps_total} đang chạy` : null],
     ["Client", d.clients == null ? null : String(d.clients)],
     ["Radio đang phát", d.aps_total ? ["2.4G", "5G", "6G"].filter((b) => rc[b]).map((b) => `${rc[b]} × ${b}`).join(" · ") : null],

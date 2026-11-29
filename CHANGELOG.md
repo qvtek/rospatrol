@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.3.8 (30/11/2026)
+
+- Nút **⤢** ở đầu bảng chi tiết router/NAS/AP: xem toàn màn hình, chữ to hơn chút (10%); bấm **⤡** để thu lại. Trình duyệt nhớ lựa chọn. Màn hình hẹp (điện thoại) vốn đã toàn màn hình nên không có nút này.
+- AP chưa đặt Virtual Controller IP (Aruba trả 0.0.0.0) thì ô VC IP ghi "chưa đặt".
+
 ## 0.3.7 (30/11/2026)
 
 - **Bố cục Tổng quan theo khung từng khách.** Mỗi khách là một khung riêng có viền, nền xám nhạt; viền trên xanh/vàng/đỏ theo tình trạng chung. Tiêu đề khung có tên khách, nhãn Ổn / x cảnh báo / x mất kết nối, địa chỉ (lấy từ ô Địa điểm của các thiết bị), người liên hệ, số router/NAS/AP.
