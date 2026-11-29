@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.3.4 (30/11/2026)
+
+- Cảnh báo ổ NAS theo đúng đánh giá của DSM. Trước đây cứ có bad sector là báo "có dấu hiệu sắp hỏng", kể cả khi DSM vẫn báo Healthy. Giờ chỉ báo khi DSM đánh giá ổ Cảnh báo / Nghiêm trọng / Sắp hỏng / Hỏng. Bad sector thì chỉ báo khi số lượng **tăng** so với lần đọc trước (vd "tăng bad sector: 8 → 12"); số bad sector vẫn hiện trong bảng ổ cứng.
+- Ngưỡng nhiệt độ NAS mặc định (`NAS_TEMP_ALERT`) nâng từ 60 lên 70°C. Nhiệt độ hệ thống Synology như DS918+ chạy 55–65°C là bình thường, 60°C báo nhầm liên tục.
+
 ## 0.3.3 (29/11/2026)
 
 - **Tài khoản chỉ xem cho khách.** Tab Khách hàng → **Tài khoản xem**: tạo tên đăng nhập, mật khẩu tự tạo, nút **Chép** ra sẵn đoạn gửi khách qua Zalo. Đặt lại mật khẩu, khoá, xoá được. Khách đăng nhập chỉ thấy router và NAS của mình (thẻ, chi tiết, lịch sử, nhật ký), không có nút sửa, bảo trì, thêm; không thấy địa chỉ IP quản trị, user API, ghi chú nội bộ. Đổi mật khẩu hoặc khoá là phiên cũ của khách hết hiệu lực.

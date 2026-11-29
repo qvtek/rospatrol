@@ -223,7 +223,7 @@ function nasCardHTML(n, showCust) {
     <div class="c-metrics${stale}">
       ${meter("CPU", d.cpu, 100, "%", 70, 90)}
       ${meter("RAM", memP, 100, "%", 80, 92)}
-      ${meter("Nhiệt độ", d.temp, 80, "°C", (S.info.nas_temp_alert || 60) - 8, S.info.nas_temp_alert || 60)}
+      ${meter("Nhiệt độ", d.temp, 80, "°C", (S.info.nas_temp_alert || 70) - 8, S.info.nas_temp_alert || 70)}
     </div>
     ${volHTML ? `<div class="vols${stale}">${volHTML}</div>` : ""}
     <div class="c-traffic${stale}">
@@ -493,7 +493,7 @@ function routerBlocks() {
 }
 
 function nasBlocks() {
-  const va = S.info.vol_alert || 90, nt = S.info.nas_temp_alert || 60, dt = S.info.disk_temp_alert || 55;
+  const va = S.info.vol_alert || 90, nt = S.info.nas_temp_alert || 70, dt = S.info.disk_temp_alert || 55;
   return [
     { id: "traffic", title: "Băng thông mạng", fmt: fmtBps, yMinMax: 1000, note: " ", series: [
       { key: "rx", name: "Vào NAS", color: cssVar("--rx"), area: true },
@@ -705,7 +705,7 @@ async function refreshNas(full, chartsOnly) {
   }).join("");
   const disks = (d.disks || []).map((k) => {
     const bad = [4, 5].includes(k.status) || [3, 4].includes(k.health);
-    const warn = !bad && (k.health === 2 || k.bad_sectors > 0);
+    const warn = !bad && k.health === 2;
     const cls = bad ? "--bad" : warn ? "--warn" : "--ok";
     const hot = k.temp != null && k.temp >= dta;
     return `<tr><td><span class="st-dot" style="background:var(${cls})"></span>${esc(k.id)}</td>

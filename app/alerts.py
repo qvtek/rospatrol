@@ -105,7 +105,7 @@ class Monitor:
         self.down_after = int(cfg.get("DOWN_AFTER", 2))
         self.cpu_alert = float(cfg.get("CPU_ALERT", 90))
         self.temp_alert = float(cfg.get("TEMP_ALERT", 75))
-        self.nas_temp_alert = float(cfg.get("NAS_TEMP_ALERT", 60))
+        self.nas_temp_alert = float(cfg.get("NAS_TEMP_ALERT", 70))
         self.disk_temp_alert = float(cfg.get("DISK_TEMP_ALERT", 55))
         self.vol_alert = float(cfg.get("VOLUME_ALERT", 90))
         self.state = {}
@@ -354,14 +354,24 @@ class Monitor:
             key = d["id"]
             seen.add(key)
             label = f"{d['id']}" + (f" ({d['model']})" if d.get("model") else "")
+            # Theo đúng đánh giá của DSM: trạng thái hỏng hoặc sức khoẻ Cảnh báo/Nghiêm trọng/Sắp hỏng.
+            # Bad sector thì DSM tự có ngưỡng; ở đây chỉ báo khi số bad sector TĂNG so với lần đọc trước.
             failed = d.get("status") in (4, 5) or d.get("health") in (3, 4)
-            warned = d.get("health") == 2 or (d.get("bad_sectors") or 0) > 0 and not failed
+            warned = not failed and d.get("health") == 2
             why = d.get("health_text") if d.get("health") in (2, 3, 4) else d.get("status_text")
             if d.get("bad_sectors"):
                 why = f"{why}, {d['bad_sectors']} bad sector"
             f(f"disk:{key}", failed or warned, "down" if failed else "warn",
-              f"Ổ {label} {'hỏng' if failed else 'có dấu hiệu sắp hỏng'}: {why}.", f"Ổ {label} đã bình thường.",
+              f"Ổ {label} {'hỏng' if failed else 'bị DSM cảnh báo'}: {why}.", f"Ổ {label} đã bình thường.",
               priority=8 if failed else 7)
+            bad_prev = st.setdefault("bad", {}).get(key)
+            bad_now = d.get("bad_sectors")
+            if bad_now is not None:
+                if bad_prev is not None and bad_now > bad_prev:
+                    self._event(nas, "warn", "badsector",
+                                f"Ổ {label} tăng bad sector: {bad_prev} → {bad_now}"
+                                f" (DSM đánh giá: {d.get('health_text') or d.get('status_text')}).", priority=6, nas=True)
+                st["bad"][key] = bad_now
             dt = d.get("temp")
             if dt is not None:
                 hot = dt >= self.disk_temp_alert or (f"dtemp:{key}" in st.get("flags", {}) and dt >= self.disk_temp_alert - 3)

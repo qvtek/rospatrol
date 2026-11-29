@@ -175,7 +175,7 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 | `DOWN_AFTER` | 2 | số lần đọc lỗi liên tiếp mới báo mất kết nối |
 | `CPU_ALERT` | 90 | ngưỡng CPU %, phải vượt 3 lần liên tiếp |
 | `TEMP_ALERT` | 75 | ngưỡng nhiệt độ router °C |
-| `NAS_TEMP_ALERT` | 60 | ngưỡng nhiệt độ NAS °C |
+| `NAS_TEMP_ALERT` | 70 | ngưỡng nhiệt độ NAS °C |
 | `DISK_TEMP_ALERT` | 55 | ngưỡng nhiệt độ từng ổ cứng °C |
 | `VOLUME_ALERT` | 90 | báo khi volume dùng quá bao nhiêu % |
 | `RETENTION_DAYS` | 14 | số ngày giữ lịch sử |
