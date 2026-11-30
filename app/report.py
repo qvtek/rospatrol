@@ -218,10 +218,14 @@ def peak_of(state_days=None, key=None, hours_days=None, hkey=None, rows=None, rk
     - _hours (theo giờ), - bảng daily (theo ngày).
     Bằng nhau thì chọn nguồn có thời điểm chính xác hơn. Trả về (giá trị, (loại, ...)) hoặc None."""
     cands = []  # (giá trị, độ chính xác, thời điểm)
-    for _day, d in state_days or []:
+    for day, d in state_days or []:
         pk = (d.get("pk") or {}).get(key)
         if pk:
             cands.append((pk[0], 3, ("ts", pk[1])))
+        # thống kê cả ngày của chính phần đó (từng AP, radio, ổ…): bù cho lúc trong ngày chưa có pk
+        st = d.get(key)
+        if isinstance(st, list) and len(st) >= 3 and st[2] is not None:
+            cands.append((st[2], 1, ("day", day)))
     for day, d in hours_days or []:
         for h, m in d.items():
             st = m.get(hkey)
