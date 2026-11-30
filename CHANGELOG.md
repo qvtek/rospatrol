@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.3.15 (30/11/2026)
+
+- **Bộ đọc riêng cho AP Ruijie RGOS** (thử với AP810-L, AP_RGOS 11.9(6)W5B9P2): CPU (trung bình 1 phút), RAM, model, firmware, số serial qua nhánh 1.3.6.1.4.1.4881.1.1.10.2; băng thông Wi-Fi cộng từ 2 radio (Dot11radio 1/0 = 2.4G, 2/0 = 5G) thay vì cổng LAN. Bảng cổng chỉ còn cổng LAN và 2 radio.
+  - Firmware này không đưa số client, SSID, kênh qua SNMP (không có trong nhánh 4881, cũng không có IEEE802dot11-MIB), nên thẻ không hiện ô số client, khung chi tiết ghi rõ lý do.
+- Thẻ AP nào không đọc được số client thì bỏ hẳn ô "– client".
+
 ## 0.3.14 (30/11/2026)
 
 - Lưu thêm số máy nhận IP (DHCP) và số client Wi-Fi của router vào mỗi lần đọc (cột `dhcp`, `wifi` trong bảng `samples`), và tổng hợp theo ngày (`dhcp_avg/max`, `wifi_avg/max` trong `daily.extra`). Chỉ để làm báo cáo tháng, giao diện không đổi.

@@ -271,10 +271,9 @@ function apCardHTML(n, showCust, hideSite) {
     <div class="badges">${badges.join("")}</div>
     ${st.status === "down" || st.status === "warn" ? `<div class="c-err">${esc(st.error || "")}${!st.last_seen ? "<br>Chưa đọc được lần nào. Đã bật SNMP v2c trên AP và đúng community chưa?" : ""}</div>` : ""}
     ${flags.length ? `<div class="c-err">${flags.slice(0, 2).map((f) => esc(f.text)).join("<br>")}</div>` : ""}
-    <div class="ap-clients${stale}">
-      <div class="big">${d.clients == null ? "–" : d.clients}<small>client</small></div>
-      ${d.clients == null && st.last_seen ? `<div class="ssids muted">Hãng này chưa đọc được số client</div>` : ""}
-    </div>
+    ${d.clients == null ? "" : `<div class="ap-clients${stale}">
+      <div class="big">${d.clients}<small>client</small></div>
+    </div>`}
     <div class="c-metrics${stale}">
       ${meter("CPU", d.cpu, 100, "%", 70, 90)}
       ${meter("RAM", d.mem_pct, 100, "%", 80, 92)}
@@ -871,7 +870,7 @@ async function refreshAp(full, chartsOnly) {
 
   const rc = d.radios_count || {};
   const info = [
-    ["Hãng", d.vendor_name], ["Tên cụm", d.cluster_name], ["Model", d.aps_total > 1 ? null : d.model],
+    ["Hãng", d.vendor_name], ["Tên cụm", d.cluster_name], ["Model", d.aps_total > 1 ? null : d.model], ["Số serial", d.serial],
     ["Phiên bản", d.os ? apVer(d.os) : null], ["VC IP", d.vc_ip && d.vc_ip !== "0.0.0.0" ? d.vc_ip : (d.aps_total ? "chưa đặt" : null)], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
     ["Số AP", d.aps_total ? `${d.aps_up}/${d.aps_total} đang chạy` : null],
     ["Client", d.clients == null ? null : String(d.clients)],
@@ -885,7 +884,8 @@ async function refreshAp(full, chartsOnly) {
   const flags = st.status === "online" ? st.flags || [] : [];
   const flagBox = flags.length ? `<div class="panel flags"><div class="panel-head"><h2>Cần xử lý</h2></div>
     ${flags.map((f) => `<div class="flag"><i class="dot ${f.level === "down" ? "down" : "warn"}"></i>${esc(f.text)}</div>`).join("")}</div>` : "";
-  const generic = d.vendor === "generic" ? `<div class="panel"><p class="muted small">AP ${esc(d.vendor_name || "này")} chưa có bộ đọc riêng nên mới có uptime, CPU/RAM (nếu AP trả) và băng thông cổng mạng. Số client, kênh, độ nghẽn cần MIB riêng của hãng.${isViewer() ? "" : ` Bấm <b>Xuất dữ liệu SNMP</b> rồi gửi file cho người viết RosPatrol để thêm hãng này.`}</p>
+  const generic = d.vendor === "ruijie" ? `<div class="panel"><p class="muted small">Ruijie (RGOS) không cho đọc số client, SSID, kênh qua SNMP, nên ở đây có CPU, RAM, băng thông từng radio. Số client xem trên Ruijie Cloud.</p></div>`
+    : d.vendor === "generic" ? `<div class="panel"><p class="muted small">AP ${esc(d.vendor_name || "này")} chưa có bộ đọc riêng nên mới có uptime, CPU/RAM (nếu AP trả) và băng thông cổng mạng. Số client, kênh, độ nghẽn cần MIB riêng của hãng.${isViewer() ? "" : ` Bấm <b>Xuất dữ liệu SNMP</b> rồi gửi file cho người viết RosPatrol để thêm hãng này.`}</p>
     ${isViewer() ? "" : `<a class="btn small" href="/api/nas/${n.id}/dump" download>Xuất dữ liệu SNMP</a>`}</div>` : "";
   $("#dTop").innerHTML = `${errBoxHTML(st)}${flagBox}
     <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>

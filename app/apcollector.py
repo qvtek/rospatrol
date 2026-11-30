@@ -152,6 +152,8 @@ def poll_ap(dev, timeout=2.0):
             ai = s.get(list(AI_INFO.values()))
             if ai:
                 out = _aruba(s, ai, did, now)
+            elif str(scal.get(SYS_OBJID) or "").lstrip(".").startswith(RUIJIE_OID):
+                out = _ruijie(s, did, now)
             else:
                 out = _generic(s, did, now)
     except (OSError, SNMPError) as e:
@@ -376,6 +378,48 @@ def _generic(s, did, now):
     }
 
 
+# ---------- Ruijie RGOS (AP810-L…): CPU, RAM, model, firmware qua MIB riêng; băng thông từng radio qua IF-MIB.
+# Thử với AP810-L, AP_RGOS 11.9(6)W5B9P2: nhánh 4881 không có client/SSID/kênh, cũng không có IEEE802dot11-MIB.
+RUIJIE_OID = "1.3.6.1.4.1.4881"
+RJ = "1.3.6.1.4.1.4881.1.1.10.2"
+RJ_SCAL = {"fw": RJ + ".1.1.2.0", "serial": RJ + ".1.1.24.0", "model": RJ + ".1.1.26.0",
+           "cpu5s": RJ + ".36.1.1.1.0", "cpu1m": RJ + ".36.1.1.2.0", "mem_pct": RJ + ".35.1.1.1.3.1",
+           "mem_total": RJ + ".35.1.1.1.6.1", "mem_used": RJ + ".35.1.1.1.7.1"}
+_RADIO_IF = re.compile(r"^(do|dot11radio)\s*(\d+)/0$", re.I)
+
+
+def _ruijie(s, did, now):
+    out = _generic(s, did, now)
+    r = s.get(list(RJ_SCAL.values()))
+    v = {k: r.get(o) for k, o in RJ_SCAL.items()}
+    cpu = num(v["cpu1m"]) if v["cpu1m"] is not None else num(v["cpu5s"])
+    mem = num(v["mem_pct"])
+    if mem is None and num(v["mem_total"]):
+        mem = round(num(v["mem_used"]) * 100 / num(v["mem_total"]), 1)
+    # băng thông Wi-Fi = cộng các radio chính (Do1/0, Do2/0); radio phát (out) là client tải xuống
+    radios = []
+    for i in out.get("interfaces") or []:
+        m = _RADIO_IF.match(i["name"])
+        i["agg"] = False
+        if m:
+            i["agg"] = True
+            n = int(m.group(2))
+            i["name"] = f"Radio {n} ({'2.4G' if n == 1 else '5G' if n == 2 else 'radio'})"
+            radios.append(i)
+    # bỏ cổng ảo (BVI, Mobile-Tunnel, Null, radio con .1) cho bảng gọn
+    out["interfaces"] = [i for i in out.get("interfaces") or [] if i["agg"] or re.match(r"^(gi|te|fa|eth)", i["name"], re.I)]
+    if radios:
+        dn = [i["tx_bps"] for i in radios if i["up"] and i["tx_bps"] is not None]
+        up = [i["rx_bps"] for i in radios if i["up"] and i["rx_bps"] is not None]
+        out["rx_bps"] = sum(dn) if dn else None
+        out["tx_bps"] = sum(up) if up else None
+    out.update({"vendor": "ruijie", "cpu": cpu if cpu is not None else out.get("cpu"),
+                "mem_pct": mem if mem is not None else out.get("mem_pct"),
+                "model": text(v["model"]) or None, "os": text(v["fw"]).split(",")[0] or None,
+                "serial": text(v["serial"]) or None, "no_clients": True})
+    return out
+
+
 _VENDORS = {"14823": "Aruba", "4881": "Ruijie", "26928": "Aerohive", "41112": "Ubiquiti", "11863": "TP-Link",
             "9": "Cisco", "25053": "Ruckus", "2011": "Huawei", "14988": "MikroTik", "8072": "Linux (Net-SNMP)",
             "17713": "Cambium", "4413": "Ubiquiti (EdgeOS)", "12356": "Fortinet", "29671": "Cisco Meraki",
@@ -385,6 +429,8 @@ _VENDORS = {"14823": "Aruba", "4881": "Ruijie", "26928": "Aerohive", "41112": "U
 def _vendor_name(oid, descr, vendor):
     if vendor == "aruba-instant":
         return "Aruba Instant"
+    if vendor == "ruijie":
+        return "Ruijie"
     m = re.match(r"^\.?1\.3\.6\.1\.4\.1\.(\d+)", oid or "")
     if m and m.group(1) in _VENDORS:
         return _VENDORS[m.group(1)]
