@@ -220,6 +220,18 @@ def tech_info():
 
 
 TECH_FIELDS = ("company", "name", "phone", "zalo", "note")
+# thông tin công ty in ở đầu báo cáo tháng (logo lưu riêng ở meta company_logo, dạng data URI)
+COMPANY_FIELDS = ("legal_name", "tax", "address", "phone", "email", "website")
+
+
+def company_info(with_logo=True):
+    try:
+        c = json.loads(store.meta("company_info") or "{}")
+    except ValueError:
+        c = {}
+    if with_logo:
+        c["logo"] = store.meta("company_logo") or ""
+    return c
 
 
 # ---------------- chuyển đổi dữ liệu ----------------
@@ -540,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
         cid = int(g("customer") or 0)
         if who != "admin":
             cid = who["customer_id"]
-        rep = report.build(store, partlog, cid, month, tz, POLL_INTERVAL, tech_info())
+        rep = report.build(store, partlog, cid, month, tz, POLL_INTERVAL, tech_info(), company_info())
         return self._send(200, report.render(rep), "text/html; charset=utf-8")
 
     def login(self):
@@ -700,6 +712,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.nas_api(method, p, q)
         if p == "/api/viewers" or p.startswith("/api/viewers/"):
             return self.viewers_api(method, p, q)
+        if p == "/api/company":
+            if method == "PUT":
+                body = self._json()
+                store.set_meta("company_info", json.dumps({k: str(body.get(k) or "").strip()[:300] for k in COMPANY_FIELDS},
+                                                          ensure_ascii=False))
+                if "logo" in body:
+                    logo = str(body.get("logo") or "")
+                    if logo and not re.match(r"^data:image/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$", logo):
+                        raise ValueError("logo phải là ảnh PNG/JPG/WebP/SVG")
+                    if len(logo) > 400_000:
+                        raise ValueError("logo quá lớn (tối đa khoảng 300 KB)")
+                    store.set_meta("company_logo", logo)
+            return self._send(200, company_info())
         if p == "/api/tech":
             if method == "PUT":
                 body = self._json()

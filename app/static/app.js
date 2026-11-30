@@ -1513,6 +1513,62 @@ $("#vList").onclick = async (e) => {
 };
 $$("[data-vclose]").forEach((b) => b.onclick = () => $("#viewModal").classList.add("hidden"));
 
+// ---------- công ty trên báo cáo tháng ----------
+const CO_FIELDS = ["legal_name", "tax", "address", "phone", "email", "website"];
+let coLogo = null;  // null = không đổi; "" = xoá; "data:..." = logo mới
+function coPreviewHTML(c, logo) {
+  if (!c.legal_name && !logo) return `<p class="muted small">Chưa điền.</p>`;
+  return `<div class="co-head">${logo ? `<img src="${esc(logo)}" alt="">` : ""}<div>
+    <b>${esc(c.legal_name || "")}</b>
+    ${c.tax ? `<div>MST: ${esc(c.tax)}</div>` : ""}${c.address ? `<div>Địa chỉ: ${esc(c.address)}</div>` : ""}
+    ${c.phone ? `<div>Điện thoại: ${esc(c.phone)}</div>` : ""}${c.email ? `<div>Email: ${esc(c.email)}</div>` : ""}</div></div>`;
+}
+async function loadCompany() {
+  const c = await api("GET", "/api/company");
+  const f = $("#coForm");
+  for (const k of CO_FIELDS) f.elements[k].value = c[k] || "";
+  coLogo = null;
+  $("#coPreview").innerHTML = coPreviewHTML(c, c.logo);
+}
+function shrinkImage(file, max = 360) {
+  return new Promise((ok, bad) => {
+    if (file.type === "image/svg+xml") {
+      const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      ok(cv.toDataURL("image/png"));
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = bad;
+    img.src = URL.createObjectURL(file);
+  });
+}
+$("#coForm").elements.logofile.onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  coLogo = await shrinkImage(file);
+  const f = $("#coForm"), c = {};
+  for (const k of CO_FIELDS) c[k] = f.elements[k].value;
+  $("#coPreview").innerHTML = coPreviewHTML(c, coLogo);
+};
+$("#coLogoDel").onclick = () => {
+  coLogo = "";
+  const f = $("#coForm"), c = {};
+  for (const k of CO_FIELDS) c[k] = f.elements[k].value;
+  $("#coPreview").innerHTML = coPreviewHTML(c, "");
+};
+$("#coSave").onclick = async () => {
+  const f = $("#coForm"), o = {};
+  for (const k of CO_FIELDS) o[k] = f.elements[k].value;
+  if (coLogo !== null) o.logo = coLogo;
+  try { await api("PUT", "/api/company", o); toast("Đã lưu"); loadCompany(); } catch (err) { toast(err.message); }
+};
+
 async function loadTech() {
   const t = await api("GET", "/api/tech");
   const f = $("#techForm");
@@ -1546,7 +1602,7 @@ function setTab(t, fromBack) {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
   if (t === "events") loadEvents();
-  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); }
+  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); loadCompany(); }
   if (t === "customers") renderCustomers();
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));

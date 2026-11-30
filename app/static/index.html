@@ -106,6 +106,22 @@
         <pre class="code hidden" id="digestBox" style="margin-top:12px;white-space:pre-wrap"></pre>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>Công ty trên báo cáo tháng</h2></div>
+        <p class="muted small">In ở đầu và cuối báo cáo tháng gửi khách.</p>
+        <form id="coForm" class="form-grid" autocomplete="off">
+          <label class="span2">Tên công ty đầy đủ<input name="legal_name" placeholder="vd CÔNG TY TNHH …"></label>
+          <label>Mã số thuế<input name="tax"></label>
+          <label>Điện thoại<input name="phone" inputmode="tel"></label>
+          <label class="span2">Địa chỉ<input name="address"></label>
+          <label>Email<input name="email" inputmode="email"></label>
+          <label>Website<input name="website"></label>
+          <label class="span2">Logo (PNG/JPG, nên nền trong suốt)<input type="file" name="logofile" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+        </form>
+        <div class="co-preview" id="coPreview"></div>
+        <div class="row gap wrap" style="margin-top:12px"><button class="btn primary" id="coSave">Lưu</button>
+          <button class="btn ghost" id="coLogoDel">Xoá logo</button></div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>Thông tin KTV hiện cho khách</h2></div>
         <p class="muted small">Khách đăng nhập bằng tài khoản xem (tạo ở tab <b>Khách hàng → Tài khoản xem</b>) sẽ thấy khung này ở đầu trang, bấm gọi hoặc nhắn Zalo được ngay.</p>
         <form id="techForm" class="form-grid" autocomplete="off">

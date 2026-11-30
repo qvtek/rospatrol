@@ -14,6 +14,7 @@ part:
 - "ap:<MAC>", "radio:<MAC AP>/<số>", "ssid:<tên>", "band:<2.4G|5G|6G>": AP Wi-Fi (tên AP lưu trong "name")
 
 Thống kê một chỉ số là mảng [tổng, số lần, lớn nhất, nhỏ nhất]; trung bình = tổng / số lần.
+"pk": {chỉ số: [giá trị cao nhất trong ngày, ts lúc đó]} để báo cáo ghi được cao nhất lúc nào.
 """
 import hashlib
 import json
@@ -50,6 +51,19 @@ def stat(d, key, v):
     s[1] += 1
     s[2] = v if s[2] is None else max(s[2], v)
     s[3] = v if s[3] is None else min(s[3], v)
+
+
+def peak(d, key, v, ts):
+    """Giữ giá trị cao nhất trong ngày kèm thời điểm: d["pk"][key] = [giá trị, ts]."""
+    if v is None or ts is None:
+        return
+    try:
+        v = round(float(v), 2)
+    except (TypeError, ValueError):
+        return
+    pk = d.setdefault("pk", {})
+    if key not in pk or v > pk[key][0]:
+        pk[key] = [v, int(ts)]
 
 
 def avg(s):
@@ -174,8 +188,12 @@ class PartLog:
                 if st.get("_uptime") is not None and up + self.poll < st["_uptime"]:
                     st["reboots"] = st.get("reboots", 0) + 1
                 st["_uptime"] = up
+            mem = res.get("mem_used") * 100 / res["mem_total"] if res.get("mem_total") and res.get("mem_used") is not None else None
             self._hours("router", rid, day, hour, cpu=res.get("cpu"), rx=res.get("rx_bps"), tx=res.get("tx_bps"),
-                        dhcp=res.get("dhcp_leases"), wifi=res.get("wifi_clients"))
+                        dhcp=res.get("dhcp_leases"), wifi=res.get("wifi_clients"), mem=mem, temp=res.get("temp"))
+            for k, v in (("cpu", res.get("cpu")), ("mem", mem), ("temp", res.get("temp")), ("dhcp", res.get("dhcp_leases")),
+                         ("wifi", res.get("wifi_clients")), ("rx", res.get("rx_bps")), ("tx", res.get("tx_bps"))):
+                peak(st, k, v, ts)
             for i in res.get("interfaces") or []:
                 if i.get("disabled") or not i.get("name"):
                     continue
@@ -202,15 +220,17 @@ class PartLog:
                 if st.get("_uptime") is not None and up + self.poll < st["_uptime"]:
                     st["reboots"] = st.get("reboots", 0) + 1
                 st["_uptime"] = up
+            for k in ("cpu", "temp", "clients", "util", "rx_bps", "tx_bps", "mem_pct"):
+                peak(st, k.replace("_bps", "").replace("_pct", ""), res.get(k), ts)
             if (dev.get("kind") or "nas") == "ap":
-                self._ap(did, day, hour, st, res, dt)
+                self._ap(did, day, hour, st, res, dt, ts)
             else:
-                self._nas(did, day, hour, st, res)
+                self._nas(did, day, hour, st, res, ts)
             for i in res.get("interfaces") or []:
                 if i.get("name"):
                     self._iface(self._part("nas", did, day, "if:" + i["name"]), i, dt)
 
-    def _nas(self, did, day, hour, st, res):
+    def _nas(self, did, day, hour, st, res, ts):
         st["n"] = st.get("n", 0) + 1
         if res.get("upgrade") is not None:
             st["upgrade"] = res["upgrade"]
@@ -228,6 +248,7 @@ class PartLog:
                 if d.get(k):
                     p[k] = d[k]
             stat(p, "temp", d.get("temp"))
+            peak(p, "temp", d.get("temp"), ts)
             first_last(p, "bad_sectors", d.get("bad_sectors"))
             first_last(p, "remain_life", d.get("remain_life"))
             first_last(p, "status", d.get("status_text"))
@@ -249,7 +270,7 @@ class PartLog:
             if v.get("total"):
                 stat(p, "pct", v["used"] * 100 / v["total"])
 
-    def _ap(self, did, day, hour, st, res, dt):
+    def _ap(self, did, day, hour, st, res, dt, ts):
         stat(st, "aps_up", res.get("aps_up"))
         if res.get("aps_total"):
             st["aps_total"] = res["aps_total"]
@@ -270,6 +291,7 @@ class PartLog:
                 if ap.get(k):
                     p[k] = ap[k]
             stat(p, "clients", ap.get("clients"))
+            peak(p, "clients", ap.get("clients"), ts)
             stat(p, "cpu", ap.get("cpu"))
             stat(p, "mem", ap.get("mem_pct"))
             for k in ("rx_bps", "tx_bps"):
@@ -292,6 +314,7 @@ class PartLog:
                     if str(ch) not in chs and len(chs) < 20:
                         chs.append(str(ch))
                 stat(r, "util", rd.get("util"))
+                peak(r, "util", rd.get("util"), ts)
                 stat(r, "noise", rd.get("noise"))
                 stat(r, "clients", rd.get("clients"))
                 stat(r, "power", rd.get("power"))
@@ -306,6 +329,7 @@ class PartLog:
             if s.get("up"):
                 p["up"] = p.get("up", 0) + 1
             stat(p, "clients", s.get("clients"))
+            peak(p, "clients", s.get("clients"), ts)
             for b in ("2.4G", "5G", "6G"):
                 nb = sum(1 for c in cl if c.get("ssid") == s.get("name") and c.get("band") == b)
                 if nb:

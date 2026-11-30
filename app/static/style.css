@@ -534,3 +534,8 @@ a.btn { text-decoration: none; }
 .nat-box { margin-top: 12px; border: 1px solid var(--line, #8883); border-radius: 8px; padding: 8px 10px; }
 .nat-box summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
 .nat-box .form-grid { margin-top: 8px; }
+
+/* xem trước công ty trên báo cáo tháng */
+.co-preview{margin-top:10px}
+.co-head{display:flex;gap:14px;align-items:center;font-size:13px;line-height:1.5}
+.co-head img{height:64px;width:auto}
