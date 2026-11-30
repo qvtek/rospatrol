@@ -213,27 +213,30 @@ def first_last(day_parts, key):
 
 
 def peak_of(state_days=None, key=None, hours_days=None, hkey=None, rows=None, rkey=None, extra=False):
-    """Giá trị cao nhất trong tháng kèm lúc nào. Ưu tiên thời điểm chính xác (pk, từ 0.4.2),
-    không có thì lấy giờ từ _hours, cuối cùng lấy ngày từ bảng daily. Trả về (giá trị, (loại, ...)) hoặc None."""
-    best = None
-    for day, d in state_days or []:
+    """Giá trị cao nhất trong tháng kèm lúc nào. Gom ứng viên từ cả 3 nguồn rồi lấy số lớn nhất:
+    - pk (giờ:phút chính xác, có từ 0.4.2, có thể chỉ phủ một phần ngày),
+    - _hours (theo giờ), - bảng daily (theo ngày).
+    Bằng nhau thì chọn nguồn có thời điểm chính xác hơn. Trả về (giá trị, (loại, ...)) hoặc None."""
+    cands = []  # (giá trị, độ chính xác, thời điểm)
+    for _day, d in state_days or []:
         pk = (d.get("pk") or {}).get(key)
-        if pk and (best is None or pk[0] > best[0]):
-            best = (pk[0], ("ts", pk[1]))
-    if best:
-        return best
+        if pk:
+            cands.append((pk[0], 3, ("ts", pk[1])))
     for day, d in hours_days or []:
         for h, m in d.items():
             st = m.get(hkey)
-            if st and st[2] is not None and (best is None or st[2] > best[0]):
-                best = (st[2], ("hour", day, int(h)))
-    if best:
-        return best
+            if st and st[2] is not None:
+                cands.append((st[2], 2, ("hour", day, int(h))))
     for r in rows or []:
         v = (r.get("extra") or {}).get(rkey) if extra else r.get(rkey)
-        if v is not None and (best is None or v > best[0]):
-            best = (v, ("day", r["day"]))
-    return best
+        if v is not None:
+            cands.append((v, 1, ("day", r["day"])))
+    if not cands:
+        return None
+    top = max(c[0] for c in cands)
+    # sai số làm tròn giữa các nguồn (daily làm tròn 2 số lẻ): coi như bằng nhau
+    best = max((c for c in cands if c[0] >= top - max(0.01, abs(top) * 1e-4)), key=lambda c: (c[1], c[0]))
+    return (top, best[2])
 
 
 def fmt_when(w, tz):

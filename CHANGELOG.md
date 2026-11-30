@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.3 (30/11/2026)
+
+- Sửa báo cáo tháng: "mức cao nhất" chỉ lấy theo thời điểm chính xác (có từ 0.4.2) nên bỏ sót các ngày/giờ trước đó (vd. client Wi-Fi cùng lúc ra 165 thay vì 200). Giờ gom cả 3 nguồn (thời điểm chính xác, theo giờ, theo ngày), lấy số lớn nhất, rồi ghi lúc nào theo nguồn chính xác nhất có được.
+
 ## 0.4.2 (30/11/2026)
 
 - **Báo cáo tháng cho từng khách** (`app/report.py`, trang `/report?customer=<id>&month=YYYY-MM`). Nút **Báo cáo tháng** ở thẻ khách (tab Khách hàng) mở trang khổ A4; bấm **In / Lưu PDF** trong Chrome để ra PDF gửi khách. Nội dung:
