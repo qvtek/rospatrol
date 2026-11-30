@@ -244,9 +244,9 @@ const anyCard = (x, showCust, hideSite) => (isAp(x) ? apCardHTML(x, showCust, hi
 // ---------------- thẻ AP Wi-Fi ----------------
 // "6.5.4.24-6.5.4.24_84938" → "6.5.4.24" (Aruba lặp số bản và gắn số build)
 function apVer(v) {
-  const s = String(v || "").replace(/_\d+$/, "");
-  const m = s.match(/^(.+)-\1$/);
-  return m ? m[1] : s;
+  const s = String(v || "").trim();
+  const m = s.match(/^(\d+(?:\.\d+)+)/);   // Aruba: "8.10.0.24-8.10.0.24_97188 LSR" → "8.10.0.24"
+  return m ? m[1] : s.replace(/_\d+$/, "");
 }
 function apCardHTML(n, showCust, hideSite) {
   const st = n.state || {};

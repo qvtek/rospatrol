@@ -380,7 +380,8 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
 /* ---------- 0.3.7: mỗi khách là một khung riêng; khung nhỏ nằm cạnh nhau theo hàng ngang ---------- */
 #groups.flow {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 16px 14px; align-items: start;
+  /* dense: khung nhỏ phía sau được kéo lên lấp chỗ trống cuối hàng; stretch: khung cùng hàng cao bằng nhau */
+  gap: 16px 14px; align-items: stretch; grid-auto-flow: row dense;
 }
 /* số cột mỗi khung chiếm (= số thiết bị, tối đa cả hàng) do fitGroups() trong app.js đặt */
 .group.box {
@@ -389,7 +390,8 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
 }
 .group.box.g-warn { border-top-color: var(--warn); }
 .group.box.g-bad { border-top-color: var(--bad); }
-.group.box > .grid { gap: 10px; }
+.group.box { display: flex; flex-direction: column; }
+.group.box > .grid { gap: 10px; flex: 1; align-items: stretch; }
 .group.box .g-head { display: block; margin: 2px 4px 10px; }
 .g-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .g-title h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

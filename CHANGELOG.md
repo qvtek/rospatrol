@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.3.12 (30/11/2026)
+
+- Tổng quan: khung khách nhỏ phía sau được kéo lên lấp chỗ trống cuối hàng (`grid-auto-flow: dense`), không còn lỗ hổng khi khách có số thiết bị khác nhau. Khung trên cùng một hàng cao bằng nhau, thẻ bên trong giãn theo.
+- Phiên bản Aruba chỉ lấy số bản: "8.10.0.24-8.10.0.24_97188 LSR" → "8.10.0.24".
+
 ## 0.3.11 (30/11/2026)
 
 - Thẻ router có nhãn **Router** đứng đầu, giống nhãn NAS và AP.
