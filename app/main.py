@@ -691,6 +691,22 @@ class Handler(BaseHTTPRequestHandler):
             store.set_meta(f"report_note:{int(body.get('customer') or 0)}:{month}", str(body.get("note") or "")[:5000])
             return self._send(200, {"ok": True})
 
+        if p == "/api/report/sugg" and method == "POST":
+            # đề xuất trong báo cáo tháng: lưu trạng thái Giữ / Sửa / Xoá; reset = soạn lại từ số liệu
+            body = self._json()
+            month = str(body.get("month") or "")
+            if not re.match(r"^\d{4}-\d{2}$", month):
+                raise ValueError("tháng không hợp lệ")
+            key = f"report_sugg:{int(body.get('customer') or 0)}:{month}"
+            if body.get("reset"):
+                store.set_meta(key, "")
+            else:
+                items = [{"id": str(x.get("id") or "")[:80], "text": str(x.get("text") or "")[:2000],
+                          "st": x.get("st") if x.get("st") in ("new", "ok", "edit", "del") else "new"}
+                         for x in (body.get("items") or [])[:60] if isinstance(x, dict)]
+                store.set_meta(key, json.dumps({"items": items}, ensure_ascii=False))
+            return self._send(200, {"ok": True})
+
         if p == "/api/daily_parts" and method == "GET":
             # từng cổng/AP/SSID/ổ/IP/giờ theo ngày: ?kind=router|nas&id=..&from=..&to=..&part=if:
             g = lambda k: (q.get(k) or [None])[0]  # noqa: E731

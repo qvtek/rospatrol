@@ -1,0 +1,208 @@
+"""Tự soạn phần Đề xuất của báo cáo tháng từ số liệu (không dùng AI, chạy theo luật).
+
+Giọng viết theo skill humanizer của anh Quyên: câu ngắn, có số liệu, tên thiết bị, ngày giờ;
+xưng "bên em", gọi khách là "anh" (anh Quyên sửa xưng hô ngay trên báo cáo nếu cần).
+Không dùng chữ sáo (đảm bảo, tối ưu, giải pháp toàn diện…), không dấu gạch dài, không câu chào kết.
+
+Mỗi đề xuất có id cố định (theo luật + thiết bị) để lưu trạng thái Giữ / Sửa / Xoá theo khách + tháng.
+"""
+from datetime import datetime
+
+AP_CLIENT_BUSY = 40     # AP có lúc từ ngần này máy trở lên thì nhắc khu vực đông
+RADIO_UTIL_BUSY = 50    # kênh nghẽn trung bình từ ngần này % trở lên
+CPU_AVG_BUSY = 50
+TEMP_ROUTER_HOT = 70
+TEMP_DISK_HOT = 55
+LINK_DOWNS_MANY = 10
+
+
+def _when(ts, tz):
+    return datetime.fromtimestamp(ts, tz).strftime("%H:%M ngày %d/%m")
+
+
+def _join(names):
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " và " + names[-1]
+
+
+def _ap(label):
+    return label if str(label).lower().startswith("ap") else f"AP {label}"
+
+
+def build(rep, fmt):
+    """rep: kết quả report.build(); fmt: các hàm định dạng của report (fmt_dur, fmt_pct, num, fmt_when, fmt_bytes).
+    Trả về [{"id", "text"}]."""
+    tz = rep["tz"]
+    out = []
+
+    def add(key, text):
+        out.append({"id": key, "text": " ".join(text.split())})
+
+    inc = rep.get("raw_incidents", [])
+
+    # ---------- router ----------
+    for d in rep["routers"]:
+        r, s = d["r"], d["s"]
+        name = r["name"]
+        if not s:
+            continue
+        downs = [e for e in inc if e["rid"] == r["id"] and not e["tid"] and e["level"] == "down" and not e["maint"]]
+        if downs and (s["outages"] >= 3 or s["longest"] >= 1800):
+            longest = max(downs, key=lambda e: e["dur_s"] or 0)
+            t = (f"Router {name} rớt {s['outages']} lần trong tháng, tổng cộng {fmt['dur'](s['down_s'])}, "
+                 f"lâu nhất {fmt['dur'](longest['dur_s'])} lúc {_when(longest['ts'], tz)}.")
+            # thiết bị khác của khách cũng rớt cùng lúc (lệch dưới 5 phút) thì nghi mất điện / mất mạng chung
+            same = sorted({e["who_dev"] for e in inc if e["level"] == "down" and not e["tid"]
+                           and e["who_dev"] != name and abs(e["ts"] - longest["ts"]) <= 300})
+            if same:
+                t += (f" Cùng lúc đó {_join(same)} cũng mất kết nối, có thể chỗ đặt thiết bị bị cúp điện. "
+                      "Bên em đề xuất gắn UPS cho tủ mạng để router vẫn chạy khi mất điện ngắn.")
+            else:
+                t += " Bên em sẽ kiểm tra lại nguồn điện và đường dây Internet vào router này."
+            add(f"r{r['id']}-down", t)
+
+        for tg in d["targets"]:
+            tt, ts_ = tg["t"], tg["s"]
+            is_wan = tt.get("kind") == "wan"
+            if ts_["uptime"] is not None and ts_["uptime"] < 50:
+                continue  # gom riêng ở dưới
+            if is_wan and (ts_["outages"] >= 3 or ts_["down_s"] >= 3600):
+                add(f"t{tt['id']}-wan",
+                    f"Đường Internet {tt['name']} của router {name} mất {ts_['outages']} lần, tổng {fmt['dur'](ts_['down_s'])}. "
+                    "Nếu lần nào cũng mất cả đường thì anh báo nhà mạng kiểm tra lại giúp em, "
+                    "bên em gửi kèm giờ mất để nhà mạng dò.")
+            elif not is_wan and ts_["outages"] >= 5:
+                add(f"t{tt['id']}-flap",
+                    f"{tt['name']} mất kết nối {ts_['outages']} lần trong tháng, tổng {fmt['dur'](ts_['down_s'])}. "
+                    "Bên em sẽ kiểm tra lại dây mạng và nguồn của thiết bị này.")
+        dead = [tg["t"]["name"] for tg in d["targets"] if tg["s"]["uptime"] is not None and tg["s"]["uptime"] < 50]
+        if dead:
+            add(f"r{r['id']}-dead",
+                f"{_join(dead)} gần như không phản hồi cả tháng. "
+                "Bên em sẽ qua kiểm tra. Nếu thiết bị đã gỡ hoặc đổi chỗ thì anh báo em để bỏ khỏi danh sách theo dõi.")
+
+        if s["cpu_avg"] is not None and s["cpu_avg"] >= CPU_AVG_BUSY:
+            pk = d["pk"].get("cpu")
+            add(f"r{r['id']}-cpu",
+                f"CPU router {name} trung bình {fmt['pct'](s['cpu_avg'], 0)}"
+                + (f", có lúc lên {fmt['pct'](pk[0], 0)} ({fmt['when'](pk[1], tz)})" if pk else "") + ". "
+                "Router đang chạy khá nặng. Nếu sắp tới thêm người hoặc thêm camera thì nên tính nâng router.")
+        if s["temp_max"] is not None and s["temp_max"] >= TEMP_ROUTER_HOT:
+            pk = d["pk"].get("temp")
+            add(f"r{r['id']}-temp",
+                f"Router {name} có lúc nóng tới {fmt['num'](s['temp_max'])}°C"
+                + (f" ({fmt['when'](pk[1], tz)})" if pk else "") + ". "
+                "Anh xem giúp em tủ mạng có bị bí hơi hay nắng chiếu vào không.")
+        if d.get("fw_upgrade"):
+            add(f"r{r['id']}-fw",
+                f"Router {name} có bản firmware {d['fw_upgrade']} mới hơn bản đang chạy. "
+                "Bên em sẽ hẹn giờ nâng cấp ngoài giờ làm việc, mất khoảng 5 phút.")
+        if d["ip_changes"] >= 5 and not d["dns"]:
+            add(f"r{r['id']}-ip",
+                f"IP công cộng của router {name} đổi {d['ip_changes']} lần trong tháng. "
+                "Bên em sẽ bật tên miền DDNS để truy cập camera và router từ xa không bị gián đoạn khi đổi IP.")
+        for i in d["ifs"]:
+            if (i.get("link_downs") or 0) >= LINK_DOWNS_MANY and (i["up_pct"] or 0) > 0:
+                note = f" ({i['comment']})" if i.get("comment") else ""
+                add(f"r{r['id']}-if-{i['name']}",
+                    f"Cổng {i['name']}{note} của router {name} rớt link {i['link_downs']} lần. "
+                    "Có thể dây hoặc đầu bấm bị lỏng, bên em sẽ bấm lại đầu dây cổng này.")
+
+    # ---------- Wi-Fi ----------
+    for d in rep["aps"]:
+        a = d["a"]
+        busy = [x for x in d["radios"] if (x["util_avg"] or 0) >= RADIO_UTIL_BUSY][:3]
+        if busy:
+            parts = []
+            for x in busy:
+                p = f"kênh {x['band'] or ''} của {x['ap']} nghẽn trung bình {fmt['pct'](x['util_avg'], 0)}"
+                if x.get("pk"):
+                    p += f", có lúc {fmt['pct'](x['pk'][0], 0)} ({fmt['when'](x['pk'][1], tz)})"
+                parts.append(p)
+            t = "; ".join(parts)
+            add(f"a{a['id']}-util",
+                t[0].upper() + t[1:] + ". Kênh nghẽn thì Wi-Fi chậm dù sóng vẫn mạnh. "
+                f"Bên em sẽ đổi kênh và chỉnh lại công suất phát cho {'các AP này' if len({x['ap'] for x in busy}) > 1 else 'AP này'}.")
+        crowded = [x for x in d["aps"] if (x["cl_max"] or 0) >= AP_CLIENT_BUSY]
+        if crowded:
+            x = max(crowded, key=lambda x: x["cl_max"])
+            t = f"{_ap(x['label'])} có lúc tới {fmt['num'](x['cl_max'])} máy kết nối cùng lúc"
+            if x.get("pk"):
+                t += f" ({fmt['when'](x['pk'][1], tz)})"
+            t += "."
+            if len(crowded) > 1:
+                t += f" Còn {len(crowded) - 1} AP khác cũng có lúc trên {AP_CLIENT_BUSY} máy."
+            t += " Nếu khu vực này hay bị chậm vào giờ đông thì nên lắp thêm AP để chia tải."
+            add(f"a{a['id']}-crowd", t)
+        weak = [x for x in d["aps"] if x["up_pct"] is not None and x["up_pct"] < 99]
+        for x in weak[:3]:
+            add(f"a{a['id']}-up-{x['mac']}",
+                f"{_ap(x['label'])} có lúc mất kết nối, online {fmt['pct'](x['up_pct'], 1)} trong tháng. "
+                "Bên em sẽ kiểm tra dây mạng và nguồn PoE tới AP này.")
+        for x in d["aps"]:
+            if (x["reboots"] or 0) >= 3:
+                add(f"a{a['id']}-reboot-{x['mac']}",
+                    f"{_ap(x['label'])} tự khởi động lại {x['reboots']} lần. "
+                    "Thường do nguồn PoE yếu hoặc chập chờn, bên em sẽ kiểm tra switch cấp nguồn.")
+        b = d.get("bands") or {}
+        tot = sum(v or 0 for v in b.values())
+        if tot >= 10 and (b.get("2.4G") or 0) / tot >= 0.5:
+            add(f"a{a['id']}-24g",
+                f"Khoảng {fmt['pct']((b.get('2.4G') or 0) * 100 / tot, 0)} số máy đang bắt sóng 2.4G, chậm hơn 5G. "
+                "Bên em đề xuất bật chế độ ưu tiên 5G (band steering) để máy nào bắt được 5G thì tự chuyển qua.")
+
+    # ---------- NAS ----------
+    for d in rep["nas"]:
+        n = d["n"]
+        for x in d["disks"]:
+            bf, bl = x["bad_first"], x["bad_last"]
+            dname = f"Ổ {x['name']}" + (f" ({x['model']})" if x.get("model") else "")
+            warn = x["warn"] and (x.get("health") not in (None, "", "Tốt") or x.get("status") not in (None, "", "Bình thường"))
+            state = x.get("health") if x.get("health") not in (None, "", "Tốt") else x.get("status")
+            if bl and bf is not None and bl > bf:
+                t = f"{dname} trên NAS {n['name']} tăng bad sector từ {bf} lên {bl} trong tháng"
+                t += f", NAS cũng báo ổ {str(state).lower()}." if warn else "."
+                add(f"n{n['id']}-disk-{x['id']}",
+                    t + " Ổ đang xuống cấp, anh nên sao lưu dữ liệu quan trọng. Bên em sẽ báo giá ổ thay.")
+            elif warn:
+                t = f"{dname} trên NAS {n['name']} đang bị NAS báo {str(state).lower()}"
+                t += f", có {bl} bad sector." if bl else "."
+                add(f"n{n['id']}-disk-{x['id']}",
+                    t + " Anh nên sao lưu dữ liệu quan trọng, bên em sẽ qua kiểm tra ổ.")
+            elif bl:
+                add(f"n{n['id']}-disk-{x['id']}",
+                    f"{dname} trên NAS {n['name']} có {bl} bad sector, trong tháng chưa tăng. "
+                    "Bên em vẫn theo dõi, số này tăng là báo anh ngay.")
+            if (x["temp_max"] or 0) >= TEMP_DISK_HOT:
+                t = f"{dname} có lúc nóng {fmt['num'](x['temp_max'])}°C"
+                if x.get("pk"):
+                    t += f" ({fmt['when'](x['pk'][1], tz)})"
+                add(f"n{n['id']}-hot-{x['id']}",
+                    t + ". Anh xem giúp em chỗ đặt NAS có thoáng không, quạt NAS còn chạy đều không.")
+        for v in d["vols"]:
+            pct = v["used1"] * 100 / v["total"] if v["total"] and v["used1"] is not None else None
+            if (v["full_in"] and v["full_in"] <= 90) or (pct and pct >= 85):
+                t = f"Volume {v['name']} trên NAS {n['name']} đã dùng {fmt['pct'](pct, 0)}"
+                if v["full_in"] and v["full_in"] <= 365:
+                    t += f", với tốc độ tăng như tháng này thì khoảng {int(v['full_in'])} ngày nữa sẽ đầy"
+                add(f"n{n['id']}-vol-{v['name']}",
+                    t + ". Anh nên dọn bớt dữ liệu cũ, hoặc bên em báo giá gắn thêm ổ.")
+        bad_raids = [rd for rd in d["raids"] if rd["bad"]]
+        if bad_raids:
+            st = bad_raids[0]["status"] or "bất thường"
+            add(f"n{n['id']}-raid",
+                f"{_join(rd['name'] for rd in bad_raids)} trên NAS {n['name']} có lúc báo {str(st).lower()}. "
+                "Bên em sẽ qua kiểm tra ổ và dựng lại RAID nếu cần.")
+        if d["power_bad"] or d["fan_bad"]:
+            what = _join([w for w, f in (("nguồn", d["power_bad"]), ("quạt", d["fan_bad"])) if f])
+            add(f"n{n['id']}-hw",
+                f"NAS {n['name']} có lúc báo lỗi {what}. Bên em sẽ qua kiểm tra phần cứng.")
+        if d["upgrade"]:
+            add(f"n{n['id']}-dsm",
+                f"NAS {n['name']} có bản cập nhật hệ điều hành mới. Bên em sẽ cập nhật ngoài giờ làm việc.")
+
+    if not out:
+        add("ok", "Tháng này hệ thống chạy ổn định, chưa có gì cần xử lý thêm. Bên em vẫn theo dõi hằng ngày.")
+    return out

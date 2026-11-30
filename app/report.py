@@ -11,6 +11,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import rollup
+import suggest
 
 DOW = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 
@@ -300,6 +301,10 @@ def legend(items):
 C_RX, C_TX, C_CPU, C_CL = "#2f7de1", "#d0741c", "#6a4ce2", "#2f7de1"
 
 
+FMT = {"dur": lambda v: fmt_dur(v), "pct": lambda v, nd=2: fmt_pct(v, nd), "num": lambda v, nd=0: num(v, nd),
+       "when": lambda w, tz: fmt_when(w, tz), "bytes": lambda v: fmt_bytes(v)}
+
+
 # ---------- dựng báo cáo ----------
 def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     cust = store.customer(cid)
@@ -527,6 +532,7 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     evs = [e for e in store.events(5000, since=t0) if e["ts"] < t1 and (e.get("router_id") in rids or e.get("nas_id") in nids)]
     evs.sort(key=lambda x: x["ts"])
     inc = []
+    raw = []
     for e in evs:
         if e["level"] not in ("down", "warn"):
             continue
@@ -539,19 +545,38 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
         msg = msg.replace(" (đang bảo trì, không gửi cảnh báo)", "")
         # thời gian mất: lấy từ dòng "có lại sau ..." kế tiếp của cùng thiết bị
         dur = ""
+        dur_s = None
         if e["level"] == "down":
             for f in evs:
                 if f["ts"] > e["ts"] and f["level"] == "up" and f["kind"] in (e["kind"], "up") and \
                         f.get("router_id") == e.get("router_id") and f.get("nas_id") == e.get("nas_id") and \
                         f.get("target_id") == e.get("target_id"):
-                    dur = fmt_dur(f["ts"] - e["ts"])
+                    dur_s = f["ts"] - e["ts"]
+                    dur = fmt_dur(dur_s)
                     break
             else:
                 dur = "chưa có lại"
+                dur_s = min(time.time(), t1) - e["ts"]
         inc.append({"ts": datetime.fromtimestamp(e["ts"], tz), "who": who, "msg": msg, "dur": dur, "maint": maint,
                     "level": e["level"]})
+        raw.append({"ts": e["ts"], "dur_s": dur_s, "rid": e.get("router_id"), "nid": e.get("nas_id"),
+                    "tid": e.get("target_id"), "level": e["level"], "maint": maint, "who_dev": dev.get("name", "")})
     rep["incidents"] = inc
+    rep["raw_incidents"] = raw
     rep["note"] = store.meta(f"report_note:{cid}:{month}") or ""
+    # đề xuất: đã lưu (anh Quyên đã Giữ/Sửa/Xoá) thì dùng bản lưu, chưa thì tự soạn từ số liệu
+    try:
+        saved = json.loads(store.meta(f"report_sugg:{cid}:{month}") or "null")
+    except ValueError:
+        saved = None
+    gen = suggest.build(rep, FMT)
+    if saved and isinstance(saved.get("items"), list):
+        rep["sugg"] = saved["items"]
+        known = {x.get("id") for x in saved["items"]}
+        # số liệu mới phát sinh thêm đề xuất (vd. tháng chưa hết) thì nối vào cuối, đánh dấu chưa duyệt
+        rep["sugg"] += [dict(x, st="new") for x in gen if x["id"] not in known]
+    else:
+        rep["sugg"] = [dict(x, st="new") for x in gen]
     return rep
 
 
@@ -730,8 +755,28 @@ def render(rep):
         h.append(_nas_html(rep, d))
 
     # ----- đề xuất -----
-    h.append(f"""<section class="page last"><h2>Đề xuất</h2>
-<div id="note" class="note{' ro' if rep.get('viewer') else ''}"{'' if rep.get('viewer') else ' contenteditable="true"'} data-ph="Gõ nhận xét và đề xuất cho khách ở đây (vd. đổi kênh Wi-Fi, thay ổ, nâng gói cước…). Phần này tự lưu.">{esc(rep['note'])}</div>
+    ro = bool(rep.get("viewer"))
+    items = [x for x in rep.get("sugg", []) if not (ro and x.get("st") == "del")]
+    lis = []
+    for x in items:
+        st = x.get("st") or "new"
+        btns = "" if ro else (
+            '<span class="sg-btns no-print">'
+            '<button type="button" data-a="ok">Giữ</button>'
+            '<button type="button" data-a="edit">Sửa</button>'
+            '<button type="button" data-a="del">Xoá</button>'
+            '<button type="button" data-a="undo">Lấy lại</button></span>')
+        lis.append(f'<li class="sg st-{esc(st)}" data-id="{esc(x.get("id"))}"><div class="sg-text">{esc(x.get("text"))}</div>{btns}</li>')
+    n_new = sum(1 for x in items if (x.get("st") or "new") == "new")
+    tools = "" if ro else (
+        f'<div class="sg-bar no-print"><span id="sgCount" class="muted small">'
+        f'{n_new} đề xuất chưa duyệt. Dòng nào bấm Xoá sẽ không in ra.</span>'
+        '<span class="grow"></span><button type="button" class="tb-btn" id="sgAdd">+ Thêm ý</button>'
+        '<button type="button" class="tb-btn" id="sgReset">Soạn lại từ số liệu</button></div>')
+    h.append(f"""<section class="page last" id="sgSec"><h2>Đề xuất</h2>
+{tools}
+<ol class="sugg" id="sugg">{''.join(lis)}</ol>
+<div id="note" class="note{' ro' if ro else ''}"{'' if ro else ' contenteditable="true"'} data-ph="Ghi chú thêm (không bắt buộc, tự lưu).">{esc(rep['note'])}</div>
 <div class="contact">
   <div class="c-title">Liên hệ hỗ trợ kỹ thuật</div>
   {company_block(rep, "letterhead small")}
@@ -741,15 +786,61 @@ def render(rep):
 </section></main>
 <script>
 (function(){{
+  var CID={c['id']}, MONTH={json.dumps(rep['month'])};
+  function post(url, body){{
+    return fetch(url,{{method:'POST',headers:{{'Content-Type':'application/json','X-RosPatrol':'1'}},
+      body:JSON.stringify(Object.assign({{customer:CID,month:MONTH}},body))}});
+  }}
   var el=document.getElementById('note'), t=null;
   if(!el.isContentEditable) return;
   el.addEventListener('input',function(){{
     clearTimeout(t);
-    t=setTimeout(function(){{
-      fetch('/api/report/note',{{method:'POST',headers:{{'Content-Type':'application/json','X-RosPatrol':'1'}},
-        body:JSON.stringify({{customer:{c['id']},month:{json.dumps(rep['month'])},note:el.innerText}})}});
-    }},800);
+    t=setTimeout(function(){{ post('/api/report/note',{{note:el.innerText}}); }},800);
   }});
+  var list=document.getElementById('sugg');
+  function items(){{
+    return Array.prototype.map.call(list.querySelectorAll('li.sg'),function(li){{
+      return {{id:li.dataset.id, text:li.querySelector('.sg-text').innerText.trim(),
+               st:(li.className.match(/st-(\\w+)/)||[])[1]||'new'}};
+    }});
+  }}
+  function count(){{
+    var it=items(), n=it.filter(function(x){{return x.st==='new';}}).length;
+    document.getElementById('sgCount').textContent = n ? (n+' đề xuất chưa duyệt. Dòng nào bấm Xoá sẽ không in ra.')
+      : 'Đã duyệt hết. Dòng bị xoá sẽ không in ra.';
+    var shown=it.filter(function(x){{return x.st!=='del';}}).length;
+    document.getElementById('sgSec').classList.toggle('sg-empty', !shown && !el.innerText.trim());
+  }}
+  function save(){{ count(); post('/api/report/sugg',{{items:items()}}); }}
+  function setSt(li,st){{ li.className=li.className.replace(/st-\\w+/,'st-'+st); }}
+  list.addEventListener('click',function(e){{
+    var b=e.target.closest('button'); if(!b) return;
+    var li=b.closest('li'), tx=li.querySelector('.sg-text'), a=b.dataset.a;
+    if(a==='edit'){{
+      if(tx.isContentEditable){{ tx.contentEditable='false'; b.textContent='Sửa'; setSt(li,'edit'); save(); return; }}
+      tx.contentEditable='true'; tx.focus(); b.textContent='Xong';
+      var r=document.createRange(); r.selectNodeContents(tx); r.collapse(false);
+      var sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      return;
+    }}
+    if(a==='ok') setSt(li, li.className.indexOf('st-edit')>=0 ? 'edit' : 'ok');
+    if(a==='del') setSt(li,'del');
+    if(a==='undo') setSt(li,'ok');
+    tx.contentEditable='false';
+    save();
+  }});
+  document.getElementById('sgAdd').onclick=function(){{
+    var li=document.createElement('li'); li.className='sg st-edit'; li.dataset.id='u'+Date.now();
+    li.innerHTML='<div class="sg-text" contenteditable="true"></div><span class="sg-btns no-print">'+
+      '<button type="button" data-a="ok">Giữ</button><button type="button" data-a="edit">Xong</button>'+
+      '<button type="button" data-a="del">Xoá</button><button type="button" data-a="undo">Lấy lại</button></span>';
+    list.appendChild(li); li.querySelector('.sg-text').focus();
+  }};
+  document.getElementById('sgReset').onclick=function(){{
+    if(!confirm('Soạn lại toàn bộ đề xuất từ số liệu? Các chỗ đã sửa sẽ mất.')) return;
+    post('/api/report/sugg',{{reset:true}}).then(function(){{ location.reload(); }});
+  }};
+  count();
 }})();
 </script></body></html>""")
     return "".join(h)
@@ -1059,9 +1150,20 @@ tr.maint td{color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .chart{width:100%;height:auto;display:block}
 .chart .grid{stroke:#eceef1;stroke-width:1}.chart .ax{font-size:9px;fill:#8b93a1}
-.note{min-height:60mm;border:1px dashed #c9ced6;border-radius:8px;padding:10px 12px;white-space:pre-wrap;outline:none}
+.note{min-height:16mm;border:1px dashed #c9ced6;border-radius:8px;padding:10px 12px;white-space:pre-wrap;outline:none}
 .note:empty:before{content:attr(data-ph);color:var(--muted)}
 .note.ro{border:none;padding:0;min-height:0}.note.ro:empty{display:none}
+.sugg{margin:8px 0 12px;padding-left:20px}
+.sg{margin:0 0 8px;padding:6px 8px;border-radius:8px;border:1px solid transparent}
+.sg-text{white-space:pre-wrap;outline:none}
+.sg-text[contenteditable="true"]{background:#fff;border:1px dashed #9aa3b0;border-radius:6px;padding:4px 6px}
+.sg.st-new{background:#fff8e6;border-color:#f0dfb0}
+.sg.st-del .sg-text{text-decoration:line-through;color:var(--muted)}
+.sg-btns{display:flex;gap:6px;margin-top:4px}
+.sg-btns button{font:inherit;font-size:11.5px;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
+.sg-btns [data-a="undo"]{display:none}.sg.st-del .sg-btns button{display:none}.sg.st-del .sg-btns [data-a="undo"]{display:inline-block}
+.sg.st-ok [data-a="ok"],.sg.st-edit [data-a="ok"]{display:none}
+.sg-bar{display:flex;gap:8px;align-items:center;margin:6px 0}
 .contact{margin-top:18px;padding-top:10px;border-top:1px solid var(--line)}
 .c-title{font-weight:700;margin-bottom:4px}
 .foot{margin-top:24px;color:var(--muted);font-size:10.5px}
@@ -1071,6 +1173,8 @@ tr.maint td{color:var(--muted)}
   .page{box-shadow:none;padding:0;margin:0 0 8mm}.page.last{break-before:page}
   table,tr,.tiles,.chart,.blk{break-inside:avoid}h2,h3{break-after:avoid}
   .note{border:none;padding:0}.note:empty{display:none}
+  .sg{background:none!important;border:none!important;padding:0;margin-bottom:6px}.sg.st-del{display:none}
+  .sg-empty h2,.sg-empty .sugg{display:none}
 }
 @media (max-width:700px){.tiles{grid-template-columns:repeat(2,1fr)}.page{padding:16px}.tb-hint{display:none}}
 """
