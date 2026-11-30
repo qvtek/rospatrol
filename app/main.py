@@ -23,6 +23,7 @@ import sslsetup
 import wireguard
 from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest, local_tz
+import parts
 import rollup
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
@@ -30,7 +31,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.16"
+VERSION = "0.4.0"
 
 CFG = dict(os.environ)
 
@@ -64,7 +65,10 @@ notifier = Notifier(CFG)
 monitor = Monitor(store, notifier, CFG)
 digest = DigestScheduler(store, monitor, notifier, POLL_INTERVAL, DIGEST_TIME, TZ_NAME)
 # tổng hợp theo ngày, giữ lâu hơn mẫu chi tiết, để làm báo cáo tháng
-roller = rollup.Roller(store, local_tz(TZ_NAME), POLL_INTERVAL, int(CFG.get("DAILY_RETENTION_DAYS", 1100)))
+DAILY_RETENTION_DAYS = int(CFG.get("DAILY_RETENTION_DAYS", 1100))
+roller = rollup.Roller(store, local_tz(TZ_NAME), POLL_INTERVAL, DAILY_RETENTION_DAYS)
+# số liệu theo ngày của từng cổng, AP, SSID, ổ, IP công cộng, firmware, giờ cao điểm (cho báo cáo tháng)
+partlog = parts.PartLog(store, local_tz(TZ_NAME), POLL_INTERVAL)
 
 if DEMO:
     import demo
@@ -118,6 +122,7 @@ def poll_one(router):
         if not router:
             return
         store.add_sample(router["id"], res)
+        partlog.feed_router(router["id"], res)
         monitor.process(router, res)
         if res["ok"] and res.get("targets"):
             monitor.process_targets(router, targets, res["targets"], res["ts"])
@@ -142,6 +147,7 @@ def poll_nas_one(nas):
         if not nas:
             return
         store.add_nas_sample(nas["id"], res)
+        partlog.feed_snmp(nas, res)
         monitor.process_nas(nas, res)
     except Exception as e:  # noqa: BLE001
         print(f"[poll] {nas.get('kind') or 'nas'} {nas['name']}: {e!r}", flush=True)
@@ -162,8 +168,10 @@ def poller():
             pool.submit(poll_nas_one, n)
         if start - last_cleanup > 3600:
             store.cleanup(RETENTION_DAYS)
+            partlog.cleanup(DAILY_RETENTION_DAYS)
             last_cleanup = start
         roller.tick(start)
+        partlog.flush()
         time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
 
 
@@ -643,6 +651,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("kind phải là router, nas hoặc target")
             return self._send(200, rollup.query(store, kind, int(g("id")) if g("id") else None, g("from"), g("to")))
 
+        if p == "/api/daily_parts" and method == "GET":
+            # từng cổng/AP/SSID/ổ/IP/giờ theo ngày: ?kind=router|nas&id=..&from=..&to=..&part=if:
+            g = lambda k: (q.get(k) or [None])[0]  # noqa: E731
+            kind = g("kind")
+            if kind and kind not in ("router", "nas"):
+                raise ValueError("kind phải là router hoặc nas")
+            return self._send(200, partlog.query(kind, int(g("id")) if g("id") else None, g("from"), g("to"),
+                                                 g("part")))
+
         if p == "/api/digest" and method in ("GET", "POST"):
             title, body = build_digest(store, monitor, POLL_INTERVAL, digest.tz)
             sent = None
@@ -734,6 +751,7 @@ class Handler(BaseHTTPRequestHandler):
                 tids = [t["id"] for t in store.targets(rid)]
                 store.delete_router(rid)
                 rollup.forget(store, "router", rid)
+                partlog.forget("router", rid)
                 for t in tids:
                     rollup.forget(store, "target", t)
                 monitor.forget(rid)
@@ -856,6 +874,7 @@ class Handler(BaseHTTPRequestHandler):
         if sub is None and method == "DELETE":
             store.delete_nas(nid)
             rollup.forget(store, "nas", nid)
+            partlog.forget("nas", nid)
             monitor.forget_nas(nid)
             forget_snmp(nid)
             return self._send(200, {"ok": True})
@@ -1109,6 +1128,7 @@ class Handler(BaseHTTPRequestHandler):
         res = pushmode.parse(r["id"], body, now)
         _push_last[r["id"]] = now
         store.add_sample(r["id"], res)
+        partlog.feed_router(r["id"], res)
         monitor.process(r, res)
         known = {t["id"] for t in targets}
         res_t = {tid: v for tid, v in res["targets"].items() if tid in known}
@@ -1165,7 +1185,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": False, "error": collector._err_text(e)})
 
 
+def _shutdown(signum, frame):  # noqa: ARG001
+    # docker stop / cập nhật bản mới: ghi nốt số liệu từng phần đang cộng dồn rồi mới thoát
+    try:
+        partlog.flush(force=True)
+    finally:
+        raise SystemExit(0)
+
+
 def main():
+    import signal
+    signal.signal(signal.SIGTERM, _shutdown)
     threading.Thread(target=roller.start, daemon=True).start()
     threading.Thread(target=poller, daemon=True).start()
     digest.start()

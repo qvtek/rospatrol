@@ -1,5 +1,17 @@
 # Lịch sử phiên bản
 
+## 0.4.0 (30/11/2026)
+
+Bắt đầu v0.4 (báo cáo tháng). Bước 1: lưu ngầm thêm số liệu theo ngày mà bảng `daily` chưa có. Giao diện không đổi.
+
+- **Bảng `daily_parts`** (`app/parts.py`): mỗi thiết bị, mỗi ngày, mỗi phần một dòng JSON. Cộng dồn ngay lúc đọc, khoảng 1 phút ghi xuống DB một lần; khởi động lại thì nạp số của hôm nay lên cộng tiếp; `docker stop` thì ghi nốt rồi mới thoát.
+  - Router: phiên bản RouterOS và firmware đầu/cuối ngày, có bản firmware mới không, các IP công cộng trong ngày và số lần đổi IP, số lần khởi động lại; từng cổng (tỉ lệ thời gian lên, dung lượng tải lên/xuống, tốc độ TB/cao nhất, số lần rớt link).
+  - NAS: từng ổ (nhiệt TB/cao nhất, bad sector đầu/cuối ngày, trạng thái, sức khoẻ), từng RAID, từng volume (dung lượng đầu/cuối ngày), lỗi hệ thống/nguồn/quạt, bản DSM, có bản cập nhật không; từng cổng.
+  - AP Wi-Fi: từng AP (online, client, CPU, RAM, dung lượng, khởi động lại), từng radio (kênh đã dùng, độ nghẽn, noise, client, công suất), từng SSID (client, chia theo băng tần), client theo băng tần, số máy khác nhau trong ngày (chỉ giữ mã băm của MAC); AP hãng khác lưu từng cổng.
+  - Theo từng giờ trong ngày (`_hours`): băng thông, CPU, DHCP, client Wi-Fi, độ nghẽn — để tìm giờ cao điểm.
+- API xem thô (chỉ admin): `GET /api/daily_parts?kind=router|nas&id=&from=YYYY-MM-DD&to=YYYY-MM-DD&part=if:`.
+- Giữ cùng hạn với bảng `daily` (`DAILY_RETENTION_DAYS`). Xoá thiết bị thì xoá luôn dòng của nó.
+
 ## 0.3.16 (30/11/2026)
 
 - **Form AP tự sinh lệnh mở cổng SNMP trên router khách** (mục "AP ở nhà khách?"): chọn router của khách, nhập IP nội bộ của AP/VC IP → app điền Địa chỉ (DDNS hoặc IP đường hầm của router) và cổng ngoài còn trống (16161, 16162…), rồi sinh đoạn lệnh dstnat + masquerade + forward accept. Router API-SSL giới hạn theo address-list `RosPatrol`; router WireGuard khớp theo IP đường hầm. Dán lại nhiều lần không bị trùng rule (xoá rule cùng tên trước). Chạy được trên RouterOS v6 và v7.
