@@ -190,6 +190,7 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 | `NAS_TEMP_ALERT` | 70 | ngưỡng nhiệt độ NAS °C |
 | `DISK_TEMP_ALERT` | 55 | ngưỡng nhiệt độ từng ổ cứng °C |
 | `VOLUME_ALERT` | 90 | báo khi volume dùng quá bao nhiêu % |
+| `DAILY_RETENTION_DAYS` | 1100 | số ngày giữ số liệu tổng hợp theo ngày (dùng cho báo cáo tháng) |
 | `AP_UTIL_ALERT` | 80 | báo khi một radio của AP bận quá bao nhiêu % |
 | `AP_CLIENT_ALERT` | 60 | báo khi một AP có quá bao nhiêu client; 0 = tắt |
 | `RETENTION_DAYS` | 14 | số ngày giữ lịch sử |

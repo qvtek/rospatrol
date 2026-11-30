@@ -1,5 +1,12 @@
 # Lịch sử phiên bản
 
+## 0.3.13 (30/11/2026)
+
+- **Tổng hợp số liệu theo ngày** (`app/rollup.py`, bảng `daily`), chuẩn bị cho báo cáo tháng ở v0.4. Mỗi router, NAS, AP, thiết bị/WAN được ping mỗi ngày một dòng (theo giờ `TZ`): số mẫu, % online, số lần rớt, tổng thời gian mất, lần mất lâu nhất, CPU/RAM/nhiệt độ trung bình và cao nhất, băng thông trung bình và cao nhất, tổng dung lượng tải lên/xuống; thêm độ trễ (router), volume, nhiệt ổ, client, độ nghẽn, noise, số AP chạy (NAS/AP), RTT và mất gói (thiết bị ping).
+  - Lần đầu chạy tự dồn từ lịch sử chi tiết còn giữ (mặc định 14 ngày). Sau đó mỗi giờ tính lại hôm nay, sang ngày mới chốt ngày cũ.
+  - Giữ `DAILY_RETENTION_DAYS` ngày (mặc định 1100, khoảng 3 năm). Xoá thiết bị thì xoá luôn số liệu ngày của nó.
+  - API `GET /api/daily?kind=router|nas|target&id=&from=YYYY-MM-DD&to=YYYY-MM-DD` (quản trị).
+
 ## 0.3.12 (30/11/2026)
 
 - Tổng quan: khung khách nhỏ phía sau được kéo lên lấp chỗ trống cuối hàng (`grid-auto-flow: dense`), không còn lỗ hổng khi khách có số thiết bị khác nhau. Khung trên cùng một hàng cao bằng nhau, thẻ bên trong giãn theo.

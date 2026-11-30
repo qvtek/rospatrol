@@ -22,14 +22,15 @@ import pushmode
 import sslsetup
 import wireguard
 from alerts import Monitor, Notifier
-from digest import DigestScheduler, build_digest
+from digest import DigestScheduler, build_digest, local_tz
+import rollup
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
 from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.12"
+VERSION = "0.3.13"
 
 CFG = dict(os.environ)
 
@@ -62,6 +63,8 @@ store = Store(DB_PATH, box)
 notifier = Notifier(CFG)
 monitor = Monitor(store, notifier, CFG)
 digest = DigestScheduler(store, monitor, notifier, POLL_INTERVAL, DIGEST_TIME, TZ_NAME)
+# tổng hợp theo ngày, giữ lâu hơn mẫu chi tiết, để làm báo cáo tháng
+roller = rollup.Roller(store, local_tz(TZ_NAME), POLL_INTERVAL, int(CFG.get("DAILY_RETENTION_DAYS", 1100)))
 
 if DEMO:
     import demo
@@ -160,6 +163,7 @@ def poller():
         if start - last_cleanup > 3600:
             store.cleanup(RETENTION_DAYS)
             last_cleanup = start
+        roller.tick(start)
         time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
 
 
@@ -631,6 +635,14 @@ class Handler(BaseHTTPRequestHandler):
                                 extra_chats=extra, wait=True)
             return self._send(200, res)
 
+        if p == "/api/daily" and method == "GET":
+            # số liệu tổng hợp theo ngày: ?kind=router|nas|target&id=..&from=YYYY-MM-DD&to=YYYY-MM-DD
+            g = lambda k: (q.get(k) or [None])[0]  # noqa: E731
+            kind = g("kind")
+            if kind and kind not in rollup.SOURCES:
+                raise ValueError("kind phải là router, nas hoặc target")
+            return self._send(200, rollup.query(store, kind, int(g("id")) if g("id") else None, g("from"), g("to")))
+
         if p == "/api/digest" and method in ("GET", "POST"):
             title, body = build_digest(store, monitor, POLL_INTERVAL, digest.tz)
             sent = None
@@ -719,7 +731,11 @@ class Handler(BaseHTTPRequestHandler):
             if sub is None and method == "DELETE":
                 for t in store.targets(rid):
                     monitor.forget_target(t["id"])
+                tids = [t["id"] for t in store.targets(rid)]
                 store.delete_router(rid)
+                rollup.forget(store, "router", rid)
+                for t in tids:
+                    rollup.forget(store, "target", t)
                 monitor.forget(rid)
                 collector.forget(rid)
                 return self._send(200, {"ok": True})
@@ -752,6 +768,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, public_target(store.target(tid)))
             if sub is None and method == "DELETE":
                 store.delete_target(tid)
+                rollup.forget(store, "target", tid)
                 monitor.forget_target(tid)
                 return self._send(200, {"ok": True})
             if sub == "/history" and method == "GET":
@@ -838,6 +855,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, public_nas(n))
         if sub is None and method == "DELETE":
             store.delete_nas(nid)
+            rollup.forget(store, "nas", nid)
             monitor.forget_nas(nid)
             forget_snmp(nid)
             return self._send(200, {"ok": True})
@@ -1148,6 +1166,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    threading.Thread(target=roller.start, daemon=True).start()
     threading.Thread(target=poller, daemon=True).start()
     digest.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
