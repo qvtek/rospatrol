@@ -149,7 +149,7 @@ function cardHTML(r, showCust, hideSite) {
   const sub = [showCust ? custName(r.customer_id) : null, hideSite ? null : r.site, d.model].filter(Boolean).join(" · ") || r.host;
   const tempHi = S.info.temp_alert || 75;
   const up24 = r.uptime_24h == null ? "–" : r.uptime_24h.toFixed(r.uptime_24h >= 99.95 ? 0 : 1) + "%";
-  const badges = [];
+  const badges = [`<span class="badge kind">Router</span>`];
   if (inMaint(r)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>`);
   if (!r.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
   if (r.targets_total) {

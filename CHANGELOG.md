@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.11 (30/11/2026)
+
+- Thẻ router có nhãn **Router** đứng đầu, giống nhãn NAS và AP.
+
 ## 0.3.10 (30/11/2026)
 
 - Thẻ AP chỉ hiện số client, bỏ danh sách tên Wi-Fi (xem theo SSID trong chi tiết).
