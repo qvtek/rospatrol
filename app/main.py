@@ -24,6 +24,7 @@ import wireguard
 from alerts import Monitor, Notifier
 from digest import DigestScheduler, build_digest, local_tz
 import parts
+import report
 import rollup
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
@@ -502,6 +503,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("manifest.webmanifest", ctype="application/manifest+json")
             if p.startswith("/api/ingest/") and method == "POST":
                 return self.ingest(p[len("/api/ingest/"):])
+            if method == "GET" and p == "/report":
+                return self.report_page(q)
             if not p.startswith("/api/"):
                 return self._send(404, {"error": "không tìm thấy"})
             # chống CSRF: lệnh thay đổi phải có header riêng mà trang khác không gửi được
@@ -523,6 +526,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             print(f"[http] {method} {p}: {e!r}", flush=True)
             return self._send(500, {"error": str(e)})
+
+    def report_page(self, q):
+        """Báo cáo tháng của một khách: /report?customer=<id>&month=YYYY-MM (khách chỉ xem được của mình)."""
+        who = self._authed()
+        if not who:
+            return self._send(302, "", "text/plain", headers={"Location": "/"})
+        g = lambda k: (q.get(k) or [""])[0]  # noqa: E731
+        tz = local_tz(TZ_NAME)
+        month = g("month")
+        if not re.match(r"^\d{4}-\d{2}$", month):
+            month = datetime.now(tz).strftime("%Y-%m")
+        cid = int(g("customer") or 0)
+        if who != "admin":
+            cid = who["customer_id"]
+        rep = report.build(store, partlog, cid, month, tz, POLL_INTERVAL, tech_info())
+        return self._send(200, report.render(rep), "text/html; charset=utf-8")
 
     def login(self):
         body = self._json()
@@ -650,6 +669,14 @@ class Handler(BaseHTTPRequestHandler):
             if kind and kind not in rollup.SOURCES:
                 raise ValueError("kind phải là router, nas hoặc target")
             return self._send(200, rollup.query(store, kind, int(g("id")) if g("id") else None, g("from"), g("to")))
+
+        if p == "/api/report/note" and method == "POST":
+            body = self._json()
+            month = str(body.get("month") or "")
+            if not re.match(r"^\d{4}-\d{2}$", month):
+                raise ValueError("tháng không hợp lệ")
+            store.set_meta(f"report_note:{int(body.get('customer') or 0)}:{month}", str(body.get("note") or "")[:5000])
+            return self._send(200, {"ok": True})
 
         if p == "/api/daily_parts" and method == "GET":
             # từng cổng/AP/SSID/ổ/IP/giờ theo ngày: ?kind=router|nas&id=..&from=..&to=..&part=if:

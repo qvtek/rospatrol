@@ -424,6 +424,7 @@ function renderCustomers() {
       <div class="row gap wrap" style="margin-top:10px">
         <button class="btn small" data-act="view">Xem thiết bị</button>
         <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
+        <button class="btn small" data-act="report">Báo cáo tháng</button>
         <button class="btn small" data-act="viewers">Tài khoản xem</button>
         <button class="btn small ghost" data-act="edit">Sửa</button>
       </div>
@@ -438,6 +439,7 @@ $("#custList").onclick = async (e) => {
   const c = S.customers.find((x) => x.id === id);
   if (b.dataset.act === "edit") openCustForm(c);
   if (b.dataset.act === "viewers") openViewers(c);
+  if (b.dataset.act === "report") window.open(`/report?customer=${id}`, "_blank");
   if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); renderGroups(); }
   if (b.dataset.act === "maint") {
     const on = items().some((r) => r.customer_id === id && inMaint(r));
