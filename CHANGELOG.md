@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.1 (30/11/2026)
+
+- Số liệu theo ngày của từng AP (`daily_parts`) khoá theo MAC thay vì tên AP, để đặt lại tên AP giữa tháng không bị tách thành 2 AP trong báo cáo. Tên AP (nếu đã đặt) lưu ở trường `name`. AP chưa đặt tên thì tên vốn là MAC nên số đã lưu từ 0.4.0 vẫn nối tiếp được.
+
 ## 0.4.0 (30/11/2026)
 
 Bắt đầu v0.4 (báo cáo tháng). Bước 1: lưu ngầm thêm số liệu theo ngày mà bảng `daily` chưa có. Giao diện không đổi.

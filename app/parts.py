@@ -11,7 +11,7 @@ part:
 - "_hours":  theo từng giờ trong ngày {"0".."23": {chỉ số: thống kê}} để tìm giờ cao điểm
 - "if:<tên>":    từng cổng mạng (router, NAS, AP hãng khác)
 - "disk:<id>", "raid:<tên>", "vol:<tên>": NAS
-- "ap:<tên>", "radio:<AP>/<số>", "ssid:<tên>", "band:<2.4G|5G|6G>": AP Wi-Fi
+- "ap:<MAC>", "radio:<MAC AP>/<số>", "ssid:<tên>", "band:<2.4G|5G|6G>": AP Wi-Fi (tên AP lưu trong "name")
 
 Thống kê một chỉ số là mảng [tổng, số lần, lớn nhất, nhỏ nhất]; trung bình = tổng / số lần.
 """
@@ -258,9 +258,12 @@ class PartLog:
                     rx=res.get("rx_bps"), tx=res.get("tx_bps"), cpu=res.get("cpu"))
         bands = {}
         for ap in res.get("aps") or []:
-            name = ap.get("name") or ap.get("mac")
-            p = self._part("nas", did, day, "ap:" + str(name))
+            # khoá theo MAC: đổi tên AP giữa tháng không bị tách thành 2 dòng; tên mới nhất lưu ở "name"
+            key = ap.get("mac") or ap.get("name")
+            p = self._part("nas", did, day, "ap:" + str(key))
             p["n"] = p.get("n", 0) + 1
+            if ap.get("name") and ap.get("name") != ap.get("mac"):
+                p["name"] = ap["name"]
             if ap.get("up"):
                 p["up"] = p.get("up", 0) + 1
             for k in ("mac", "model", "ip", "serial"):
@@ -278,7 +281,7 @@ class PartLog:
                     p["reboots"] = p.get("reboots", 0) + 1
                 p["_uptime"] = ap["uptime_s"]
             for rd in ap.get("radios") or []:
-                r = self._part("nas", did, day, f"radio:{name}/{rd.get('index')}")
+                r = self._part("nas", did, day, f"radio:{key}/{rd.get('index')}")
                 r["n"] = r.get("n", 0) + 1
                 r["band"] = rd.get("band")
                 if rd.get("up"):
