@@ -101,6 +101,8 @@ MIGRATIONS = [
     ("nas_samples", "util", "REAL"),
     ("nas_samples", "noise", "REAL"),
     ("nas_samples", "aps_up", "INTEGER"),
+    ("samples", "dhcp", "INTEGER"),
+    ("samples", "wifi", "INTEGER"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
@@ -283,9 +285,12 @@ class Store:
         mem_pct = None
         if st.get("mem_total") and st.get("mem_used") is not None:
             mem_pct = st["mem_used"] * 100 / st["mem_total"]
-        self._q("INSERT INTO samples VALUES (?,?,?,?,?,?,?,?,?)",
+        # dhcp, wifi: chỉ lưu để làm báo cáo (số máy nhận IP, số client Wi-Fi của router)
+        self._q("""INSERT INTO samples (router_id, ts, online, cpu, mem_pct, temp, rx_bps, tx_bps, latency_ms, dhcp, wifi)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (rid, st["ts"], 1 if st["ok"] else 0, st.get("cpu"), mem_pct, st.get("temp"),
-                 st.get("rx_bps"), st.get("tx_bps"), st.get("latency_ms")), commit=True)
+                 st.get("rx_bps"), st.get("tx_bps"), st.get("latency_ms"), st.get("dhcp_leases"),
+                 st.get("wifi_clients")), commit=True)
 
     def history(self, rid, hours, points=300):
         since = time.time() - hours * 3600

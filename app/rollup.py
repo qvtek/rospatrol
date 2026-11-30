@@ -30,7 +30,8 @@ COLS = ["kind", "dev_id", "day", "samples", "online", "uptime_pct", "outages", "
         "rx_avg", "rx_max", "tx_avg", "tx_max", "rx_bytes", "tx_bytes", "extra", "updated"]
 
 SOURCES = {
-    "router": ("samples", "router_id", "online", ["cpu", "mem_pct", "temp", "rx_bps", "tx_bps", "latency_ms"]),
+    "router": ("samples", "router_id", "online", ["cpu", "mem_pct", "temp", "rx_bps", "tx_bps", "latency_ms",
+                                                   "dhcp", "wifi"]),
     "nas": ("nas_samples", "nas_id", "online", ["cpu", "mem_pct", "temp", "rx_bps", "tx_bps", "vol_pct", "disk_temp",
                                                  "clients", "util", "noise", "aps_up"]),
     "target": ("target_samples", "target_id", "ok", ["rtt", "loss"]),
@@ -108,7 +109,9 @@ def summarize(rows, poll_interval, day_end):
 def _extra(kind, vals):
     g = lambda k: vals.get(k, [])  # noqa: E731
     if kind == "router":
-        e = {"latency_avg": _avg(g("latency_ms")), "latency_max": _max(g("latency_ms"))}
+        e = {"latency_avg": _avg(g("latency_ms")), "latency_max": _max(g("latency_ms")),
+             "dhcp_avg": _avg(g("dhcp")), "dhcp_max": _max(g("dhcp")),
+             "wifi_avg": _avg(g("wifi")), "wifi_max": _max(g("wifi"))}
     elif kind == "nas":
         e = {"vol_pct_max": _max(g("vol_pct")), "vol_pct_last": g("vol_pct")[-1] if g("vol_pct") else None,
              "disk_temp_max": _max(g("disk_temp")), "clients_avg": _avg(g("clients")),

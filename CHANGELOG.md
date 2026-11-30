@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.14 (30/11/2026)
+
+- Lưu thêm số máy nhận IP (DHCP) và số client Wi-Fi của router vào mỗi lần đọc (cột `dhcp`, `wifi` trong bảng `samples`), và tổng hợp theo ngày (`dhcp_avg/max`, `wifi_avg/max` trong `daily.extra`). Chỉ để làm báo cáo tháng, giao diện không đổi.
+
 ## 0.3.13 (30/11/2026)
 
 - **Tổng hợp số liệu theo ngày** (`app/rollup.py`, bảng `daily`), chuẩn bị cho báo cáo tháng ở v0.4. Mỗi router, NAS, AP, thiết bị/WAN được ping mỗi ngày một dòng (theo giờ `TZ`): số mẫu, % online, số lần rớt, tổng thời gian mất, lần mất lâu nhất, CPU/RAM/nhiệt độ trung bình và cao nhất, băng thông trung bình và cao nhất, tổng dung lượng tải lên/xuống; thêm độ trễ (router), volume, nhiệt ổ, client, độ nghẽn, noise, số AP chạy (NAS/AP), RTT và mất gói (thiết bị ping).
