@@ -916,12 +916,13 @@ async function refreshAp(full, chartsOnly) {
   // client đang kết nối
   const cl = d.clients_list || [];
   if (!$("#clSearch")) {
-    $("#dClients").innerHTML = cl.length || d.vendor === "aruba-instant" ? `<div class="panel"><div class="panel-head wrap"><h2 class="grow">Client đang kết nối</h2>
+    $("#dClients").innerHTML = cl.length || d.vendor === "aruba-instant" ? `<div class="panel"><div class="panel-head wrap"><h2 class="grow">Client đang kết nối <span class="cl-count" id="clCount"></span></h2>
       <input id="clSearch" class="small-input" placeholder="Tìm tên, IP, MAC…"></div><div class="tbl-wrap" id="clTable"></div></div>` : "";
     const inp = $("#clSearch");
     if (inp) inp.oninput = () => renderClients(S.apClients || [], S.apClientsMore);
   }
   S.apClients = cl; S.apClientsMore = d.clients_more;
+  if ($("#clCount")) $("#clCount").textContent = String(cl.length + (d.clients_more || 0));
   if ($("#clTable")) renderClients(cl, d.clients_more);
 
   const ifs = d.interfaces || [];

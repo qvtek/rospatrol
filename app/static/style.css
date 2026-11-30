@@ -526,3 +526,5 @@ a.btn { text-decoration: none; }
 .drawer.full .drawer-head, .drawer.full .drawer-content { padding-left: max(20px, calc((100% - 1400px) / 2)); padding-right: max(20px, calc((100% - 1400px) / 2)); }
 @media (max-width: 900px) { .d-wide-btn { display: none; } }
 .drawer.full .drawer-content { zoom: 1.1; }
+.cl-count { display: inline-block; min-width: 26px; padding: 1px 9px; margin-left: 6px; border-radius: 999px;
+  background: var(--ok-bg); color: var(--ok); font-size: 14px; font-weight: 750; text-align: center; vertical-align: 2px; }

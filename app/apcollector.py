@@ -96,7 +96,7 @@ def _macint(m):
         return None
 
 
-def _band_for_bssid(radios, bssid):
+def _radio_for_bssid(radios, bssid):
     """BSSID của Aruba = MAC radio + một số nhỏ: lấy radio có MAC gần nhất mà không lớn hơn BSSID."""
     b = _macint(bssid) if bssid else None
     if b is None or not radios:
@@ -105,8 +105,26 @@ def _band_for_bssid(radios, bssid):
     for rd in radios:
         m = _macint(rd.get("mac") or "")
         if m is not None and 0 <= b - m < 64 and (best is None or m > best[0]):
-            best = (m, rd.get("band"))
+            best = (m, rd)
     return best[1] if best else None
+
+
+def _band_for_bssid(radios, bssid):
+    rd = _radio_for_bssid(radios, bssid)
+    return rd.get("band") if rd else None
+
+
+_CH_SUFFIX = {1: "+", 2: "-"}
+
+
+def _channel(v):
+    """Bản 8.x trả chuỗi ('36E', '149+'); bản 6.5 trả số: 8 bit thấp là kênh, phần trên là cờ ghép kênh
+    (vd 405 = 256 + 149 → '149+', đúng như giao diện Aruba hiện)."""
+    if isinstance(v, int):
+        if v > 255:
+            return f"{v & 0xFF}{_CH_SUFFIX.get(v >> 8, '')}"
+        return str(v)
+    return text(v)
 
 
 def _cols(s, base, cols):
@@ -197,11 +215,13 @@ def _aruba(s, ai, did, now):
         key = idx
         new_r[key] = (tx, rx)
         o = old_r.get(key)
-        ch = text(r.get(4))
+        ch = _channel(r.get(4))
         rd = {
             "index": ridx, "mac": _mac(r.get(3)) if isinstance(r.get(3), (bytes, bytearray)) else "",
             "channel": ch, "band": band_of(ch), "power": num(r.get(5)), "noise": noise, "util": util,
-            "clients": int(r.get(21) or 0), "up": r.get(20) in (None, 1), "mode": text(r.get(22)),
+            # bản 6.5 không có cột số client (21): None = chưa biết, đếm lại từ bảng client bên dưới
+            "clients": int(r[21]) if r.get(21) is not None else None, "up": r.get(20) in (None, 1),
+            "mode": text(r.get(22)),
             # tx của radio = dữ liệu AP phát xuống client (client tải xuống)
             "rx_bps": _rate32(tx, o[0] if o else None, dt), "tx_bps": _rate32(rx, o[1] if o else None, dt),
         }
@@ -213,7 +233,6 @@ def _aruba(s, ai, did, now):
         ap["radios"].append(rd)
     for ap in ap_list.values():
         ap["radios"].sort(key=lambda x: x["index"])
-        ap["clients"] = sum(r["clients"] for r in ap["radios"])
         rx = [r["rx_bps"] for r in ap["radios"] if r["rx_bps"] is not None]
         tx = [r["tx_bps"] for r in ap["radios"] if r["tx_bps"] is not None]
         ap["rx_bps"] = sum(rx) if rx else None
@@ -234,8 +253,9 @@ def _aruba(s, ai, did, now):
         bssid = _mac(c.get(2)) if isinstance(c.get(2), (bytes, bytearray)) else ""
         b = bss.get(bssid) or {}
         ap = ip2ap.get(text(c.get(4))) or ap_list.get(b.get("ap") or "")
-        band = _band_for_bssid(ap.get("radios") if ap else None, bssid)
-        cl.append({
+        rd = _radio_for_bssid(ap.get("radios") if ap else None, bssid)
+        band = rd["band"] if rd else None
+        cl.append({"_ap": ap, "_radio": rd,
             "mac": _mac(idx), "ip": text(c.get(3)), "name": text(c.get(5)), "os": text(c.get(6)),
             "snr": num(c.get(7)), "tx_rate": num(c.get(11)), "rx_rate": num(c.get(15)),
             "uptime_s": int(c[16] / 100) if c.get(16) is not None else None,
@@ -243,13 +263,27 @@ def _aruba(s, ai, did, now):
         })
     cl.sort(key=lambda x: (x["ap"] or "", (x["name"] or x["mac"]).lower()))
 
+    # Số client: bảng client là nguồn đúng nhất (bản 6.5 không điền số client của radio/SSID).
+    # Cột của radio chỉ dùng khi không đọc được bảng client.
+    have_cl = bool(clients)
+    for ap in ap_list.values():
+        mine = [c for c in cl if c["_ap"] is ap]
+        for rd in ap["radios"]:
+            if have_cl or rd["clients"] is None:
+                rd["clients"] = sum(1 for c in mine if c["_radio"] is rd)
+        ap["clients"] = len(mine) if have_cl else sum(rd["clients"] or 0 for rd in ap["radios"])
+    for c in cl:
+        c.pop("_ap", None)
+        c.pop("_radio", None)
+
     ss = []
     for idx in sorted(ssids, key=lambda k: int(k.split(".")[0])):
         r = ssids[idx]
         name = text(r.get(2))
         if name:
-            ss.append({"name": name, "clients": int(r.get(4) or 0), "up": r.get(3) in (None, 1),
-                       "hidden": r.get(5) == 1})
+            # aiSSIDStatus: enable(0), disable(1)
+            n_cl = sum(1 for c in cl if c["ssid"] == name) if clients or r.get(4) is None else int(r[4])
+            ss.append({"name": name, "clients": n_cl, "up": r.get(3) in (None, 0), "hidden": r.get(5) == 1})
     if not ss and bss:  # bản cũ không có aiWlanSSIDTable: đếm từ bảng client
         names = sorted({b["ssid"] for b in bss.values() if b["ssid"]})
         ss = [{"name": n, "clients": sum(1 for c in cl if c["ssid"] == n), "up": True} for n in names]
@@ -265,7 +299,7 @@ def _aruba(s, ai, did, now):
     utils = [r["util"] for r in all_r if r["util"] is not None]
     noises = [r["noise"] for r in all_r if r["noise"] is not None]
     _prev[did] = {"ts": now, "radio": new_r}
-    total_clients = sum(a["clients"] for a in ap_items) if radios else len(cl)
+    total_clients = len(cl) if clients else sum(a["clients"] or 0 for a in ap_items)
     return {
         "vendor": "aruba-instant", "cluster_name": text(info.get("vc_name")), "os": text(info.get("vc_version")) or None,
         "vc_ip": text(info.get("vc_ip")) or None, "conductor_ip": conductor or None,

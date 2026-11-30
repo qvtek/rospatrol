@@ -1,5 +1,13 @@
 # Lịch sử phiên bản
 
+## 0.3.9 (30/11/2026)
+
+- **Sửa đọc Aruba Instant 6.5** (thử với dữ liệu SNMP thật của AP-325 chạy 6.5.4.24):
+  - Số client (tổng, theo SSID, theo radio, theo AP) đếm từ bảng client. Bản 6.5 không có cột số client của radio và SSID nên trước đây hiện 0 hết.
+  - Trạng thái SSID: `aiSSIDStatus` 0 là bật, 1 là tắt (trước hiểu ngược, nên chấm xám hết).
+  - Kênh bản 6.5 trả dạng số: 8 bit thấp là kênh, phần trên là cờ ghép kênh (405 = 256 + 149 → `149+`, đúng như giao diện Aruba).
+- Khung "Client đang kết nối" có số client ngay trên tiêu đề.
+
 ## 0.3.8 (30/11/2026)
 
 - Nút **⤢** ở đầu bảng chi tiết router/NAS/AP: xem toàn màn hình, chữ to hơn chút (10%); bấm **⤡** để thu lại. Trình duyệt nhớ lựa chọn. Màn hình hẹp (điện thoại) vốn đã toàn màn hình nên không có nút này.
