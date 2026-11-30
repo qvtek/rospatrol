@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.4.5 (30/11/2026)
+
+- **Báo cáo tháng tự soạn phần Đề xuất** từ số liệu (`app/suggest.py`, chạy theo luật, không dùng AI, không gửi dữ liệu ra ngoài). Giọng viết ngắn, có số liệu, tên thiết bị, ngày giờ; xưng "bên em", gọi khách "anh". Mỗi dòng có nút Giữ / Sửa / Xoá (Xoá thì không in, có Lấy lại), thêm ý riêng, Soạn lại từ số liệu. Lưu theo khách + tháng (`report_sugg:<khách>:<tháng>`, `POST /api/report/sugg`). Dòng chưa duyệt tô vàng trên màn hình; khi in chỉ còn danh sách đánh số. Xoá hết thì mục Đề xuất không in.
+  - Các trường hợp: router rớt nhiều/lâu (thiết bị khác rớt cùng lúc thì nghi cúp điện, đề xuất UPS), đường WAN mất nhiều, thiết bị ping không phản hồi, CPU trung bình ≥ 50%, router ≥ 70°C, có firmware mới, IP đổi nhiều mà chưa có DDNS, cổng rớt link ≥ 10 lần; kênh Wi-Fi nghẽn TB ≥ 50%, AP có lúc ≥ 40 máy, AP mất kết nối / tự khởi động lại, ≥ 50% máy bắt 2.4G; ổ tăng bad sector / bị cảnh báo / ≥ 55°C, volume ≥ 85% hoặc sắp đầy trong 90 ngày, RAID suy giảm, lỗi nguồn/quạt, có bản DSM mới.
+- Sửa: bấm "Xem thiết bị" ở tab Khách hàng rồi quay lại tab Tổng quan vẫn chỉ hiện thiết bị của khách đó. Giờ lọc theo khách kiểu này là lọc tạm, quay lại Tổng quan (hoặc nút Back) là hiện lại tất cả. Lọc chọn tay ở ô "Tất cả khách" thì vẫn giữ.
+
 ## 0.4.4 (30/11/2026)
 
 - Sửa tiếp "mức cao nhất" cho từng AP, radio, SSID, ổ cứng: trước chỉ lấy thời điểm chính xác (có từ 0.4.2), giờ lấy cả số cao nhất trong ngày của chính phần đó (có từ 0.4.0).

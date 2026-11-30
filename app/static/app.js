@@ -440,7 +440,8 @@ $("#custList").onclick = async (e) => {
   if (b.dataset.act === "edit") openCustForm(c);
   if (b.dataset.act === "viewers") openViewers(c);
   if (b.dataset.act === "report") window.open(`/report?customer=${id}`, "_blank");
-  if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); renderGroups(); }
+  // lọc tạm theo khách: lần sau quay lại tab Tổng quan thì hiện lại tất cả thiết bị
+  if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); S.custTemp = true; renderGroups(); }
   if (b.dataset.act === "maint") {
     const on = items().some((r) => r.customer_id === id && inMaint(r));
     try {
@@ -1598,6 +1599,12 @@ $("#loginForm").onsubmit = async (e) => {
 // ---------------- sự kiện giao diện ----------------
 function setTab(t, fromBack) {
   if (!fromBack && window.tabNav) window.tabNav(t);
+  if (S.custTemp && (t === "routers" || fromBack)) {
+    S.custTemp = false;
+    S.cust = "";
+    $("#custFilter").value = "";
+    renderGroups();
+  }
   S.tab = t;
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
@@ -1607,7 +1614,7 @@ function setTab(t, fromBack) {
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $("#search").oninput = (e) => { S.search = e.target.value; renderGroups(); };
-$("#custFilter").onchange = (e) => { S.cust = e.target.value; renderGroups(); };
+$("#custFilter").onchange = (e) => { S.cust = e.target.value; S.custTemp = false; renderGroups(); };
 function setFilter(f) {
   S.filter = f;
   $$("#filter button").forEach((b) => b.classList.toggle("on", b.dataset.f === f));
