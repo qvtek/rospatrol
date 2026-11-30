@@ -242,6 +242,12 @@ function nasCardHTML(n, showCust, hideSite) {
 const anyCard = (x, showCust, hideSite) => (isAp(x) ? apCardHTML(x, showCust, hideSite) : isNas(x) ? nasCardHTML(x, showCust, hideSite) : cardHTML(x, showCust, hideSite));
 
 // ---------------- thẻ AP Wi-Fi ----------------
+// "6.5.4.24-6.5.4.24_84938" → "6.5.4.24" (Aruba lặp số bản và gắn số build)
+function apVer(v) {
+  const s = String(v || "").replace(/_\d+$/, "");
+  const m = s.match(/^(.+)-\1$/);
+  return m ? m[1] : s;
+}
 function apCardHTML(n, showCust, hideSite) {
   const st = n.state || {};
   const d = st.data || {};
@@ -257,7 +263,6 @@ function apCardHTML(n, showCust, hideSite) {
   if (!n.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
   const flags = st.status === "online" ? (st.flags || []).filter((f) => !/ rớt\.$|Không thấy AP/.test(f.text)) : [];
   const ua = S.info.ap_util_alert || 80;
-  const ssids = (d.ssids || []).slice(0, 3).map((x) => `<span>${esc(x.name)} <b>${x.clients}</b></span>`).join("");
   return `<article class="card s-${si.cls}" data-id="${n.id}" data-kind="nas">
     <div class="c-head">
       <div class="grow"><div class="c-name">${esc(n.name)}</div><div class="c-sub">${esc(sub)}</div></div>
@@ -268,7 +273,7 @@ function apCardHTML(n, showCust, hideSite) {
     ${flags.length ? `<div class="c-err">${flags.slice(0, 2).map((f) => esc(f.text)).join("<br>")}</div>` : ""}
     <div class="ap-clients${stale}">
       <div class="big">${d.clients == null ? "–" : d.clients}<small>client</small></div>
-      ${ssids ? `<div class="ssids">${ssids}</div>` : d.clients == null && st.last_seen ? `<div class="ssids muted">Hãng này chưa đọc được số client</div>` : ""}
+      ${d.clients == null && st.last_seen ? `<div class="ssids muted">Hãng này chưa đọc được số client</div>` : ""}
     </div>
     <div class="c-metrics${stale}">
       ${meter("CPU", d.cpu, 100, "%", 70, 90)}
@@ -282,7 +287,7 @@ function apCardHTML(n, showCust, hideSite) {
       <span>Uptime <b>${fmtDur(d.uptime_s)}</b></span>
       ${d.aps_total ? `<span>AP <b>${d.aps_up}/${d.aps_total}</b></span>` : ""}
       <span>24h <b>${up24}</b></span>
-      ${d.os ? `<span>${esc(String(d.os).replace(/_\d+$/, ""))}</span>` : ""}
+      ${d.os ? `<span>${esc(apVer(d.os))}</span>` : ""}
     </div>
   </article>`;
 }
@@ -867,7 +872,7 @@ async function refreshAp(full, chartsOnly) {
   const rc = d.radios_count || {};
   const info = [
     ["Hãng", d.vendor_name], ["Tên cụm", d.cluster_name], ["Model", d.aps_total > 1 ? null : d.model],
-    ["Phiên bản", d.os], ["VC IP", d.vc_ip && d.vc_ip !== "0.0.0.0" ? d.vc_ip : (d.aps_total ? "chưa đặt" : null)], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
+    ["Phiên bản", d.os ? apVer(d.os) : null], ["VC IP", d.vc_ip && d.vc_ip !== "0.0.0.0" ? d.vc_ip : (d.aps_total ? "chưa đặt" : null)], ["Đang làm Virtual Controller", d.conductor ? `${d.conductor}${d.conductor_ip ? " (" + d.conductor_ip + ")" : ""}` : null],
     ["Số AP", d.aps_total ? `${d.aps_up}/${d.aps_total} đang chạy` : null],
     ["Client", d.clients == null ? null : String(d.clients)],
     ["Radio đang phát", d.aps_total ? ["2.4G", "5G", "6G"].filter((b) => rc[b]).map((b) => `${rc[b]} × ${b}`).join(" · ") : null],

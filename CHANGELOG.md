@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.3.10 (30/11/2026)
+
+- Thẻ AP chỉ hiện số client, bỏ danh sách tên Wi-Fi (xem theo SSID trong chi tiết).
+- Phiên bản Aruba không lặp nữa: "6.5.4.24-6.5.4.24_84938" → "6.5.4.24".
+
 ## 0.3.9 (30/11/2026)
 
 - **Sửa đọc Aruba Instant 6.5** (thử với dữ liệu SNMP thật của AP-325 chạy 6.5.4.24):

@@ -29,7 +29,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.3.9"
+VERSION = "0.3.10"
 
 CFG = dict(os.environ)
 
