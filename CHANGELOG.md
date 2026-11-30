@@ -1,5 +1,19 @@
 # Lịch sử phiên bản
 
+## 0.4.2 (30/11/2026)
+
+- **Báo cáo tháng cho từng khách** (`app/report.py`, trang `/report?customer=<id>&month=YYYY-MM`). Nút **Báo cáo tháng** ở thẻ khách (tab Khách hàng) mở trang khổ A4; bấm **In / Lưu PDF** trong Chrome để ra PDF gửi khách. Nội dung:
+  - Đầu trang: logo và thông tin công ty, tên khách, địa chỉ, kỳ báo cáo, một câu tóm tắt và 4 ô số chính.
+  - Độ ổn định từng thiết bị, đường WAN và thiết bị router ping; **mức cao nhất trong tháng** (CPU, RAM, nhiệt độ, tốc độ, DHCP, client Wi-Fi, AP đông nhất, kênh nghẽn nhất, nhiệt ổ) kèm thiết bị nào, lúc nào; bảng sự cố có thời gian mất, lần rớt trong giờ bảo trì ghi riêng.
+  - Từng router: dung lượng theo ngày, tốc độ theo giờ, giờ cao điểm, tài nguyên (trung bình / cao nhất / lúc nào), IP công cộng và số lần đổi, RouterOS, firmware, các cổng vật lý có cắm thiết bị.
+  - Wi-Fi: client theo ngày và theo giờ, giờ đông, số máy khác nhau mỗi ngày, từng AP, radio nghẽn nhất, từng SSID, chia theo băng tần. AP không đọc được client (Ruijie) thì hiện băng thông và từng cổng/radio.
+  - NAS: dung lượng và dự báo đầy, từng ổ (nhiệt, bad sector đầu/cuối tháng, sức khoẻ), RAID, nguồn, quạt.
+  - Trang cuối: mục **Đề xuất** gõ thẳng trên trang (tự lưu theo khách + tháng) và thông tin liên hệ công ty.
+  - So với tháng trước (mũi tên tăng/giảm) cho % online, dung lượng, số client.
+  - Tài khoản chỉ xem của khách mở được báo cáo của chính khách đó (không sửa được phần Đề xuất).
+- Tab Cài đặt: khung **Công ty trên báo cáo tháng** (tên đầy đủ, MST, địa chỉ, điện thoại, email, website, logo). Logo tự thu nhỏ trước khi lưu. API `GET/PUT /api/company`.
+- `daily_parts` lưu thêm **thời điểm của mức cao nhất trong ngày** (`pk`) cho router (CPU, RAM, nhiệt, DHCP, client Wi-Fi, tốc độ), NAS/AP, từng ổ, từng AP, từng radio, từng SSID; `_hours` của router thêm RAM và nhiệt độ. Ngày chưa có `pk` thì báo cáo lấy theo giờ hoặc theo ngày.
+
 ## 0.4.1 (30/11/2026)
 
 - Số liệu theo ngày của từng AP (`daily_parts`) khoá theo MAC thay vì tên AP, để đặt lại tên AP giữa tháng không bị tách thành 2 AP trong báo cáo. Tên AP (nếu đã đặt) lưu ở trường `name`. AP chưa đặt tên thì tên vốn là MAC nên số đã lưu từ 0.4.0 vẫn nối tiếp được.

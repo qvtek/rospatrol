@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 CFG = dict(os.environ)
 
@@ -553,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
         if who != "admin":
             cid = who["customer_id"]
         rep = report.build(store, partlog, cid, month, tz, POLL_INTERVAL, tech_info(), company_info())
+        rep["viewer"] = who != "admin"
         return self._send(200, report.render(rep), "text/html; charset=utf-8")
 
     def login(self):
@@ -715,14 +716,14 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/company":
             if method == "PUT":
                 body = self._json()
+                logo = str(body.get("logo") or "") if "logo" in body else None
+                if logo and not re.match(r"^data:image/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$", logo):
+                    raise ValueError("logo phải là ảnh PNG/JPG/WebP/SVG")
+                if logo and len(logo) > 400_000:
+                    raise ValueError("logo quá lớn (tối đa khoảng 300 KB)")
                 store.set_meta("company_info", json.dumps({k: str(body.get(k) or "").strip()[:300] for k in COMPANY_FIELDS},
                                                           ensure_ascii=False))
-                if "logo" in body:
-                    logo = str(body.get("logo") or "")
-                    if logo and not re.match(r"^data:image/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$", logo):
-                        raise ValueError("logo phải là ảnh PNG/JPG/WebP/SVG")
-                    if len(logo) > 400_000:
-                        raise ValueError("logo quá lớn (tối đa khoảng 300 KB)")
+                if logo is not None:
                     store.set_meta("company_logo", logo)
             return self._send(200, company_info())
         if p == "/api/tech":

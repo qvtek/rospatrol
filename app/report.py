@@ -606,7 +606,7 @@ def render(rep):
     <input type="month" name="month" value="{esc(rep['month'])}" onchange="this.form.submit()">
   </form>
   <span class="grow"></span>
-  <span class="tb-hint">Gõ phần Đề xuất ở cuối rồi bấm In → Lưu dưới dạng PDF</span>
+  <span class="tb-hint">{'' if rep.get('viewer') else 'Gõ phần Đề xuất ở cuối rồi bấm In → Lưu dưới dạng PDF'}</span>
   <button class="tb-btn primary" onclick="window.print()">In / Lưu PDF</button>
 </div>
 <main class="doc">
@@ -724,7 +724,7 @@ def render(rep):
 
     # ----- đề xuất -----
     h.append(f"""<section class="page last"><h2>Đề xuất</h2>
-<div id="note" class="note" contenteditable="true" data-ph="Gõ nhận xét và đề xuất cho khách ở đây (vd. đổi kênh Wi-Fi, thay ổ, nâng gói cước…). Phần này tự lưu.">{esc(rep['note'])}</div>
+<div id="note" class="note{' ro' if rep.get('viewer') else ''}"{'' if rep.get('viewer') else ' contenteditable="true"'} data-ph="Gõ nhận xét và đề xuất cho khách ở đây (vd. đổi kênh Wi-Fi, thay ổ, nâng gói cước…). Phần này tự lưu.">{esc(rep['note'])}</div>
 <div class="contact">
   <div class="c-title">Liên hệ hỗ trợ kỹ thuật</div>
   {company_block(rep, "letterhead small")}
@@ -735,6 +735,7 @@ def render(rep):
 <script>
 (function(){{
   var el=document.getElementById('note'), t=null;
+  if(!el.isContentEditable) return;
   el.addEventListener('input',function(){{
     clearTimeout(t);
     t=setTimeout(function(){{
@@ -1016,7 +1017,7 @@ body{margin:0;background:#e9ecf0;color:var(--text);font:13px/1.45 system-ui,-app
 .tb-form input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px}
 .doc{max-width:210mm;margin:16px auto}
 .page{background:#fff;padding:14mm 14mm 12mm;margin:0 0 14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-h1{font-size:24px;margin:28px 0 18px;letter-spacing:-.01em}
+h1{font-size:22px;margin:26px 0 18px;text-align:center;text-transform:uppercase;letter-spacing:.02em}
 h2{font-size:17px;margin:0 0 4px;padding-bottom:6px;border-bottom:2px solid var(--text)}
 section h2:not(:first-child),h2.mt{margin-top:22px}
 h3{font-size:13px;margin:16px 0 6px;color:#333}
@@ -1053,6 +1054,7 @@ tr.maint td{color:var(--muted)}
 .chart .grid{stroke:#eceef1;stroke-width:1}.chart .ax{font-size:9px;fill:#8b93a1}
 .note{min-height:60mm;border:1px dashed #c9ced6;border-radius:8px;padding:10px 12px;white-space:pre-wrap;outline:none}
 .note:empty:before{content:attr(data-ph);color:var(--muted)}
+.note.ro{border:none;padding:0;min-height:0}.note.ro:empty{display:none}
 .contact{margin-top:18px;padding-top:10px;border-top:1px solid var(--line)}
 .c-title{font-weight:700;margin-bottom:4px}
 .foot{margin-top:24px;color:var(--muted);font-size:10.5px}
