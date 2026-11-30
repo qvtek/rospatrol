@@ -1266,9 +1266,92 @@ function openNasForm(n, kind) {
     for (const k of NAS_F) if (k !== "community") f.elements[k].value = n[k] ?? "";
     for (const k of ["enabled", "alerts"]) f.elements[k].checked = !!n[k];
   } else if (S.cust && S.cust !== "none") f.elements.customer_id.value = S.cust;
+  natSetup(ap, n);
   $("#nasModal").classList.remove("hidden");
   setTimeout(() => f.elements.name.focus(), 30);
 }
+// ---- lệnh mở cổng SNMP trên router khách (AP ở xa) ----
+function natSetup(ap, n) {
+  const box = $("#nNat");
+  box.classList.toggle("hidden", !ap);
+  box.open = false;
+  $("#nNatIp").value = "";
+  $("#nNatStep").classList.add("hidden");
+  natRouters(n);
+}
+function natRouters(n) {
+  const cid = $("#nCustomer").value;
+  const rs = S.routers.filter((r) => r.conn_type !== "push" && (!cid || String(r.customer_id || "") === cid));
+  const via = { ssl: "API-SSL", wireguard: "WireGuard", direct: "LAN" };
+  $("#nNatRouter").innerHTML = `<option value="">— Chọn router —</option>` +
+    rs.map((r) => `<option value="${r.id}">${esc(r.name)} (${via[r.conn_type] || r.conn_type})</option>`).join("");
+  const cur = n && rs.find((r) => r.host === n.host);
+  if (cur) { $("#nNatRouter").value = cur.id; }
+  if (n && cur) natCmd(false);
+}
+function natPort(r) {
+  // cổng ngoài kế tiếp còn trống trên router này
+  const own = S.editingNas?.id;
+  const used = S.nas.filter((x) => x.host === r.host && x.id !== own).map((x) => +x.port);
+  let p = 16161;
+  while (used.includes(p)) p++;
+  return p;
+}
+function natCmd(fill) {
+  const f = $("#nasForm");
+  const r = S.routers.find((x) => String(x.id) === $("#nNatRouter").value);
+  const ip = $("#nNatIp").value.trim();
+  const step = $("#nNatStep");
+  if (!r) { step.classList.add("hidden"); return; }
+  if (fill) {
+    f.elements.host.value = r.host;
+    if (!S.editingNas || S.editingNas.host !== r.host || +f.elements.port.value === 161) f.elements.port.value = natPort(r);
+  }
+  if (r.conn_type === "direct") {
+    step.classList.remove("hidden");
+    $("#nNatCmd").textContent = "";
+    $("#nNatCopy").classList.add("hidden");
+    $("#nNatNote").textContent = "Router này cùng mạng LAN với máy chạy RosPatrol: nhập thẳng IP của AP vào ô Địa chỉ, cổng 161, không cần mở cổng.";
+    return;
+  }
+  $("#nNatCopy").classList.remove("hidden");
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    step.classList.remove("hidden");
+    $("#nNatCmd").textContent = "";
+    $("#nNatCopy").classList.add("hidden");
+    $("#nNatNote").textContent = "Nhập IP nội bộ của AP để tạo lệnh.";
+    return;
+  }
+  const port = +f.elements.port.value || natPort(r);
+  const name = f.elements.name.value.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").replace(/[^A-Za-z0-9 ._-]/g, "").trim() || "AP";
+  const tag = `RosPatrol: SNMP ${name} ${port}`;
+  const ssl = r.conn_type === "ssl";
+  const match = ssl ? `dst-address-type=local src-address-list=RosPatrol` : `dst-address=${r.host}`;
+  const fwd = `chain=forward action=accept protocol=udp dst-address=${ip} dst-port=161${ssl ? " src-address-list=RosPatrol" : ""} comment="${tag}"`;
+  $("#nNatCmd").textContent = [
+    `/ip firewall nat remove [find where comment="${tag}" or comment="${tag} (masq)"]`,
+    `/ip firewall filter remove [find where comment="${tag}"]`,
+    `/ip firewall nat add chain=dstnat action=dst-nat protocol=udp ${match} dst-port=${port} to-addresses=${ip} to-ports=161 comment="${tag}"`,
+    `/ip firewall nat add chain=srcnat action=masquerade protocol=udp dst-address=${ip} dst-port=161 comment="${tag} (masq)"`,
+    `:do { /ip firewall filter add ${fwd} place-before=0 } on-error={ /ip firewall filter add ${fwd} }`,
+  ].join("\n");
+  $("#nNatNote").innerHTML = (ssl
+    ? "Chỉ máy trong address-list <code>RosPatrol</code> (DDNS nhà, đã có từ lúc dán lệnh API-SSL) mới vào được cổng này."
+    : "Đi qua đường hầm WireGuard, chỉ mạng nhà vào được.")
+    + " Dán lại nhiều lần không sao, lệnh tự xoá rule cũ cùng tên. Nhớ bật SNMP và bấm lưu community bên AP.";
+  step.classList.remove("hidden");
+}
+$("#nNatRouter").onchange = () => natCmd(true);
+$("#nNatIp").oninput = () => natCmd(false);
+$("#nCustomer").addEventListener("change", () => { if (S.formKind === "ap") { natRouters(null); natCmd(false); } });
+$("#nasForm").elements.port.addEventListener("input", () => { if (!$("#nNat").classList.contains("hidden")) natCmd(false); });
+$("#nasForm").elements.name.addEventListener("input", () => { if (!$("#nNat").classList.contains("hidden")) natCmd(false); });
+$("#nNatCopy").onclick = async (e) => {
+  const pre = $("#nNatCmd"), b = e.target;
+  const ok = await copyText(pre.textContent);
+  if (!ok) { const range = document.createRange(); range.selectNodeContents(pre); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); }
+  b.textContent = ok ? "Đã copy" : "Bấm Ctrl+C"; setTimeout(() => (b.textContent = "Copy"), 1800);
+};
 function nasData() {
   const f = $("#nasForm"), o = {};
   for (const k of NAS_F) o[k] = f.elements[k].value.trim();

@@ -162,7 +162,7 @@ Bấm **+ Thêm thiết bị → AP Wi-Fi**, nhập IP và community SNMP rồi 
 
 - **Aruba Instant:** bật SNMP ở **Configuration → System → Show advanced → Monitoring** (hoặc SSH: `configure terminal`, `snmp-server community <tên>`, `exit`, `commit apply`). Nhập **VC IP** của cụm (đặt ở **Configuration → System → General → Virtual Controller IP**): Virtual Controller giữ số liệu của cả cụm, và VC IP luôn đi theo con đang làm VC nên AP nào chết cũng không mất. Nhập IP của một AP thường thì RosPatrol sẽ báo. Aruba Instant On không có SNMP.
 - **Hãng khác:** bật SNMP v2c trong trang quản lý AP. Hiện đọc được uptime, CPU/RAM (nếu AP trả), băng thông cổng uplink. Số client, kênh, độ nghẽn cần MIB riêng: mở chi tiết AP, bấm **Xuất dữ liệu SNMP**, gửi file đó để thêm hãng.
-- AP ở mạng khách (sau router): forward UDP 161 trên router về AP/VC IP, chỉ cho IP nhà vào, hoặc đi qua VPN.
+- AP ở mạng khách (sau router MikroTik đã thêm vào RosPatrol): trong form AP mở mục **Tạo lệnh mở cổng trên router khách**, chọn router, nhập IP nội bộ của AP (VC IP). App điền sẵn Địa chỉ/Cổng (16161, 16162… cho mỗi AP) và sinh đoạn lệnh NAT để dán vào router khách. Router đi API-SSL thì chỉ address-list `RosPatrol` (DDNS nhà) vào được; router đi WireGuard thì đi qua đường hầm.
 
 Ngưỡng cảnh báo: `AP_UTIL_ALERT` (độ nghẽn kênh của một radio, mặc định 80%) và `AP_CLIENT_ALERT` (số client trên một AP, mặc định 60, đặt 0 để tắt). Cả hai phải vượt 3 lần đọc liên tiếp mới báo.
 

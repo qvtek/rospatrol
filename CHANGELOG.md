@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.3.16 (30/11/2026)
+
+- **Form AP tự sinh lệnh mở cổng SNMP trên router khách** (mục "AP ở nhà khách?"): chọn router của khách, nhập IP nội bộ của AP/VC IP → app điền Địa chỉ (DDNS hoặc IP đường hầm của router) và cổng ngoài còn trống (16161, 16162…), rồi sinh đoạn lệnh dstnat + masquerade + forward accept. Router API-SSL giới hạn theo address-list `RosPatrol`; router WireGuard khớp theo IP đường hầm. Dán lại nhiều lần không bị trùng rule (xoá rule cùng tên trước). Chạy được trên RouterOS v6 và v7.
+
 ## 0.3.15 (30/11/2026)
 
 - **Bộ đọc riêng cho AP Ruijie RGOS** (thử với AP810-L, AP_RGOS 11.9(6)W5B9P2): CPU (trung bình 1 phút), RAM, model, firmware, số serial qua nhánh 1.3.6.1.4.1.4881.1.1.10.2; băng thông Wi-Fi cộng từ 2 radio (Dot11radio 1/0 = 2.4G, 2/0 = 5G) thay vì cổng LAN. Bảng cổng chỉ còn cổng LAN và 2 radio.

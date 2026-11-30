@@ -253,6 +253,17 @@
       <label class="check"><input type="checkbox" name="enabled" checked> Đang giám sát</label>
       <label class="check"><input type="checkbox" name="alerts" checked> Gửi cảnh báo</label>
     </div>
+    <details class="nat-box hidden" id="nNat">
+      <summary>AP ở nhà khách? Tạo lệnh mở cổng trên router khách</summary>
+      <p class="muted small">Chọn router của khách và nhập IP nội bộ của AP (VC IP nếu là cụm Aruba). Ô Địa chỉ và Cổng SNMP ở trên sẽ tự điền. Mỗi AP sau cùng một router dùng một cổng riêng (16161, 16162…).</p>
+      <div class="form-grid">
+        <label>Router của khách<select id="nNatRouter"></select></label>
+        <label>IP nội bộ của AP<input id="nNatIp" placeholder="vd 172.16.0.73" inputmode="decimal"></label>
+      </div>
+      <div class="step hidden" id="nNatStep"><div class="step-head">WinBox vào router khách → New Terminal → dán <button type="button" class="btn small" id="nNatCopy">Copy</button></div>
+        <pre class="code" id="nNatCmd"></pre>
+        <p class="muted small" id="nNatNote"></p></div>
+    </details>
     <div class="test-line" id="nResult"></div>
     <div class="modal-foot">
       <button type="button" class="btn danger ghost hidden" id="nDelete">Xoá</button>
