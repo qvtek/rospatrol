@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.7 (01/12/2026)
+
+- Xét cảnh báo trước, lưu số liệu cho báo cáo tháng sau; phần lưu số liệu có lỗi gì cũng chỉ ghi log (`[parts] …`), không chặn cảnh báo nữa.
+
 ## 0.4.6 (01/12/2026)
 
 - Sửa: AP trong cụm (và router, NAS, thiết bị ping) đang rớt mà RosPatrol khởi động lại (cập nhật bản mới, restart container) thì lúc có lại không báo "đã có lại", Nhật ký cũng không ghi. Trạng thái cảnh báo giờ lưu xuống DB (meta `alert_state`) mỗi vòng đọc và lúc tắt, khởi động lại thì nạp lên.

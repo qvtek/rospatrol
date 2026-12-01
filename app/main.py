@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 
 CFG = dict(os.environ)
 
@@ -123,8 +123,8 @@ def poll_one(router):
         if not router:
             return
         store.add_sample(router["id"], res)
-        partlog.feed_router(router["id"], res)
         monitor.process(router, res)
+        _feed_parts(partlog.feed_router, router["id"], res)
         if res["ok"] and res.get("targets"):
             monitor.process_targets(router, targets, res["targets"], res["ts"])
             store.add_target_samples([(tid, res["ts"], 1 if r["ok"] else 0, r["rtt"], r["loss"])
@@ -133,6 +133,14 @@ def poll_one(router):
         print(f"[poll] {router['name']}: {e!r}", flush=True)
     finally:
         lock.release()
+
+
+def _feed_parts(fn, dev, res):
+    """Số liệu cho báo cáo tháng: lỗi ở đây chỉ ghi log, không được chặn cảnh báo."""
+    try:
+        fn(dev, res)
+    except Exception as e:  # noqa: BLE001
+        print(f"[parts] {e!r}", flush=True)
 
 
 _nas_locks = {}
@@ -148,8 +156,8 @@ def poll_nas_one(nas):
         if not nas:
             return
         store.add_nas_sample(nas["id"], res)
-        partlog.feed_snmp(nas, res)
         monitor.process_nas(nas, res)
+        _feed_parts(partlog.feed_snmp, nas, res)
     except Exception as e:  # noqa: BLE001
         print(f"[poll] {nas.get('kind') or 'nas'} {nas['name']}: {e!r}", flush=True)
     finally:
@@ -1198,7 +1206,7 @@ class Handler(BaseHTTPRequestHandler):
         res = pushmode.parse(r["id"], body, now)
         _push_last[r["id"]] = now
         store.add_sample(r["id"], res)
-        partlog.feed_router(r["id"], res)
+        _feed_parts(partlog.feed_router, r["id"], res)
         monitor.process(r, res)
         known = {t["id"] for t in targets}
         res_t = {tid: v for tid, v in res["targets"].items() if tid in known}
