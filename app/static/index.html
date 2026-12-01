@@ -316,6 +316,27 @@
   </div>
 </div>
 
+<!-- việc đã làm ở từng khách -->
+<div id="workModal" class="modal hidden">
+  <div class="drawer-bg" data-wkclose></div>
+  <div class="modal-box">
+    <h2 id="wkTitle">Công việc</h2>
+    <p class="muted small">Ghi lại việc đã làm ở khách này. Cuối tháng báo cáo tự đưa vào mục Công việc đã thực hiện.</p>
+    <form id="workForm" class="form-grid" autocomplete="off">
+      <label>Ngày<input name="day" type="date" required></label>
+      <label class="span2">Đã làm gì<textarea name="text" rows="3" required placeholder="Vd. Thay switch tầng 2, đổi kênh 5G của AP 325 · 172.16.1.135 sang 44"></textarea></label>
+    </form>
+    <p class="err" id="wkErr"></p>
+    <div class="modal-foot">
+      <button type="button" class="btn ghost hidden" id="wkCancel">Thôi sửa</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-wkclose>Đóng</button>
+      <button type="submit" form="workForm" class="btn primary" id="wkSave">Ghi</button>
+    </div>
+    <div id="wkList" class="v-list" style="margin-top:14px"></div>
+  </div>
+</div>
+
 <!-- form khách hàng -->
 <div id="custModal" class="modal hidden">
   <div class="drawer-bg" data-cclose></div>

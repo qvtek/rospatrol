@@ -139,7 +139,7 @@ def build(rep, fmt):
         weak = [x for x in d["aps"] if x["up_pct"] is not None and x["up_pct"] < 99]
         for x in weak[:3]:
             add(f"a{a['id']}-up-{x['mac']}",
-                f"{_ap(x['label'])} có lúc mất kết nối, online {fmt['pct'](x['up_pct'], 1)} trong tháng. "
+                f"{_ap(x['label'])} có lúc mất kết nối, online {fmt['up'](x['up_pct'])} trong tháng. "
                 "Bên em sẽ kiểm tra dây mạng và nguồn PoE tới AP này.")
         for x in d["aps"]:
             if (x["reboots"] or 0) >= 3:

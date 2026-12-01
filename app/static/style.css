@@ -542,3 +542,6 @@ a.btn { text-decoration: none; }
 .co-preview{margin-top:10px}
 .co-head{display:flex;gap:14px;align-items:center;font-size:13px;line-height:1.5}
 .co-head img{height:64px;width:auto}
+
+#dSub .sub2{margin-top:2px}
+.wk-text { white-space: pre-wrap; margin-top: 2px; }

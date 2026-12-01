@@ -47,6 +47,15 @@ function fmtTime(ts, withDate = true) {
   return withDate ? `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${t}` : t;
 }
 const pct = (a, b) => (a != null && b ? (a * 100) / b : null);
+// % online: đúng 100 mới ghi "100%", còn lại cắt (không làm tròn lên) 1 số lẻ, dấu phẩy: 99,8%
+// Dòng phụ dưới tên thiết bị: dòng 1 khách · địa điểm, dòng 2 "Kết nối: host:port (kiểu) · Identity/Tên máy/Cụm"
+// (tài khoản chỉ xem không có host nên không hiện dòng 2)
+function setSub(top, conn, extra) {
+  const l1 = top.filter(Boolean).join(" · ");
+  const l2 = conn ? ["Kết nối: " + conn, extra].filter(Boolean).join(" · ") : "";
+  $("#dSub").innerHTML = esc(l1) + (l2 ? `<div class="sub2">${esc(l2)}</div>` : "");
+}
+const upPct = (v) => (v == null ? "–" : v >= 99.99995 ? "100%" : String(Math.floor(v * 10) / 10).replace(".", ",") + "%");
 const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(1) + " ms" : Math.round(v) + " ms");
 const inMaint = (r) => (r.maint_until || 0) > now();
 const custName = (id) => S.customers.find((c) => c.id === id)?.name;
@@ -148,7 +157,7 @@ function cardHTML(r, showCust, hideSite) {
   const stale = st.status === "down" ? " stale" : "";
   const sub = [showCust ? custName(r.customer_id) : null, hideSite ? null : r.site, d.model].filter(Boolean).join(" · ") || r.host;
   const tempHi = S.info.temp_alert || 75;
-  const up24 = r.uptime_24h == null ? "–" : r.uptime_24h.toFixed(r.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const up24 = upPct(r.uptime_24h);
   const badges = [`<span class="badge kind">Router</span>`];
   if (inMaint(r)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>`);
   if (!r.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
@@ -195,7 +204,7 @@ function nasCardHTML(n, showCust, hideSite) {
   const memP = pct(d.mem_used, d.mem_total);
   const stale = st.status === "down" ? " stale" : "";
   const sub = [showCust ? custName(n.customer_id) : null, hideSite ? null : n.site, d.model || "NAS"].filter(Boolean).join(" · ");
-  const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const up24 = upPct(n.uptime_24h);
   const badges = [`<span class="badge kind">NAS</span>`];
   if (inMaint(n)) badges.push(`<span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>`);
   if (!n.alerts && !isViewer()) badges.push(`<span class="badge">Tắt cảnh báo</span>`);
@@ -255,7 +264,7 @@ function apCardHTML(n, showCust, hideSite) {
   const stale = st.status === "down" ? " stale" : "";
   const sub = [showCust ? custName(n.customer_id) : null, hideSite ? null : n.site, d.vendor_name || "AP Wi-Fi",
     d.cluster_name && d.aps_total > 1 ? null : d.model].filter(Boolean).join(" · ");
-  const up24 = n.uptime_24h == null ? "–" : n.uptime_24h.toFixed(n.uptime_24h >= 99.95 ? 0 : 1) + "%";
+  const up24 = upPct(n.uptime_24h);
   const badges = [`<span class="badge kind">AP</span>`];
   if (d.aps_total > 1) badges.push(`<span class="badge">Cụm ${d.aps_total} AP</span>`);
   if (d.aps_total && d.aps_up < d.aps_total) badges.push(`<span class="badge bad">${d.aps_total - d.aps_up} AP rớt</span>`);
@@ -424,6 +433,7 @@ function renderCustomers() {
       <div class="row gap wrap" style="margin-top:10px">
         <button class="btn small" data-act="view">Xem thiết bị</button>
         <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
+        <button class="btn small" data-act="work">Công việc</button>
         <button class="btn small" data-act="report">Báo cáo tháng</button>
         <button class="btn small" data-act="viewers">Tài khoản xem</button>
         <button class="btn small ghost" data-act="edit">Sửa</button>
@@ -439,6 +449,7 @@ $("#custList").onclick = async (e) => {
   const c = S.customers.find((x) => x.id === id);
   if (b.dataset.act === "edit") openCustForm(c);
   if (b.dataset.act === "viewers") openViewers(c);
+  if (b.dataset.act === "work") openWork(c);
   if (b.dataset.act === "report") window.open(`/report?customer=${id}`, "_blank");
   // lọc tạm theo khách: lần sau quay lại tab Tổng quan thì hiện lại tất cả thiết bị
   if (b.dataset.act === "view") { S.cust = String(id); $("#custFilter").value = S.cust; setTab("routers"); S.custTemp = true; renderGroups(); }
@@ -699,7 +710,9 @@ async function refreshDrawer(full, chartsOnly) {
   if (chartsOnly) return;
   const st = r.state || {}, d = st.data || {}, si = statusInfo(r);
   $("#dTitle").innerHTML = `${esc(r.name)} <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(r) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(r.maint_until, false)}</span>` : ""}`;
-  $("#dSub").textContent = [custName(r.customer_id), r.site, r.host ? r.host + ":" + r.port : "", d.identity && d.identity !== r.name ? "identity: " + d.identity : ""].filter(Boolean).join(" · ");
+  setSub([custName(r.customer_id), r.site],
+    r.host ? `${r.host}:${r.port} (${r.via === "push" ? "tự gửi" : r.use_ssl ? "API-SSL" : r.via === "wireguard" ? "API qua WireGuard" : "API"})` : "",
+    d.identity ? "Identity: " + d.identity : "");
   $("#dMaint").textContent = inMaint(r) ? "Đang bảo trì ▾" : "Bảo trì ▾";
   $("#dWg").classList.toggle("hidden", !["wireguard", "ssl", "push"].includes(r.conn_type) || isViewer());
   $("#dWg").textContent = { ssl: "Lệnh API-SSL", push: "Lệnh tự gửi", wireguard: "Lệnh WireGuard" }[r.conn_type] || "";
@@ -714,7 +727,7 @@ async function refreshDrawer(full, chartsOnly) {
     ["WAN", d.wan_iface ? `${d.wan_iface}${d.wan_running === false ? " (rớt)" : ""}` : null],
     ["DHCP đang cấp", d.dhcp_leases], ["Client Wi-Fi", d.wifi_clients],
     ["Phản hồi API", d.latency_ms == null ? null : d.latency_ms + " ms"],
-    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", r.uptime_24h == null ? null : r.uptime_24h.toFixed(1) + "%"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", (r.uptime_24h == null ? null : upPct(r.uptime_24h))],
   ].filter(([, v]) => v != null && v !== "");
 
   const ifs = (d.interfaces || []).filter((i) => !i.disabled || i.running);
@@ -775,7 +788,7 @@ async function refreshNas(full, chartsOnly) {
   if (chartsOnly) return;
   const st = n.state || {}, d = st.data || {}, si = statusInfo(n);
   $("#dTitle").innerHTML = `${esc(n.name)} <span class="badge kind">NAS</span> <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(n) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>` : ""}`;
-  $("#dSub").textContent = [custName(n.customer_id), n.site, n.host ? `${n.host}:${n.port} (SNMP)` : "", d.sys_name && d.sys_name !== n.name ? "tên: " + d.sys_name : ""].filter(Boolean).join(" · ");
+  setSub([custName(n.customer_id), n.site], n.host ? `${n.host}:${n.port} (SNMP)` : "", d.sys_name ? "Tên máy: " + d.sys_name : "");
   $("#dMaint").textContent = inMaint(n) ? "Đang bảo trì ▾" : "Bảo trì ▾";
   $("#dWg").classList.add("hidden");
 
@@ -790,7 +803,7 @@ async function refreshNas(full, chartsOnly) {
     ["Quạt", fans], ["Nguồn", okText(d.power_ok)],
     ["Cập nhật DSM", d.upgrade == null ? null : d.upgrade ? "Có bản mới" : "Đang mới nhất"],
     ["Phản hồi SNMP", d.latency_ms == null ? null : d.latency_ms + " ms"],
-    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", n.uptime_24h == null ? null : n.uptime_24h.toFixed(1) + "%"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", (n.uptime_24h == null ? null : upPct(n.uptime_24h))],
   ].filter(([, v]) => v != null && v !== "");
   const flags = st.status === "online" ? st.flags || [] : [];
   const flagBox = flags.length ? `<div class="panel flags"><div class="panel-head"><h2>Cần xử lý</h2></div>
@@ -869,7 +882,7 @@ async function refreshAp(full, chartsOnly) {
   if (chartsOnly) return;
   const st = n.state || {}, d = st.data || {}, si = statusInfo(n);
   $("#dTitle").innerHTML = `${esc(n.name)} <span class="badge kind">AP</span> <span class="pill p-${si.cls}">${esc(si.text)}</span>${inMaint(n) ? ` <span class="badge maint">Bảo trì đến ${fmtTime(n.maint_until, false)}</span>` : ""}`;
-  $("#dSub").textContent = [custName(n.customer_id), n.site, n.host ? `${n.host}:${n.port} (SNMP)` : ""].filter(Boolean).join(" · ");
+  setSub([custName(n.customer_id), n.site], n.host ? `${n.host}:${n.port} (SNMP)` : "", d.cluster_name ? "Cụm: " + d.cluster_name : "");
   $("#dMaint").textContent = inMaint(n) ? "Đang bảo trì ▾" : "Bảo trì ▾";
   $("#dWg").classList.add("hidden");
 
@@ -884,7 +897,7 @@ async function refreshAp(full, chartsOnly) {
     ["CPU", d.cpu == null ? null : `${Math.round(d.cpu)}%${d.aps_total > 1 ? " (AP cao nhất)" : ""}`],
     ["RAM", d.mem_pct == null ? null : `${Math.round(d.mem_pct)}%${d.aps_total > 1 ? " (AP cao nhất)" : ""}`],
     ["Phản hồi SNMP", d.latency_ms == null ? null : d.latency_ms + " ms"],
-    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", n.uptime_24h == null ? null : n.uptime_24h.toFixed(1) + "%"],
+    ["Lần đọc cuối", fmtAgo(st.last_seen)], ["Online 24h", (n.uptime_24h == null ? null : upPct(n.uptime_24h))],
   ].filter(([, v]) => v != null && v !== "");
   const flags = st.status === "online" ? st.flags || [] : [];
   const flagBox = flags.length ? `<div class="panel flags"><div class="panel-head"><h2>Cần xử lý</h2></div>
@@ -1456,6 +1469,67 @@ function renderTechBanner() {
   box.classList.toggle("hidden", !box.innerHTML);
 }
 
+// ---------------- việc đã làm ở từng khách ----------------
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const fmtDay = (s) => s.split("-").reverse().join("/");
+function workReset() {
+  S.workEdit = null;
+  const f = $("#workForm");
+  f.reset();
+  f.elements.day.value = todayStr();
+  $("#wkSave").textContent = "Ghi";
+  $("#wkCancel").classList.add("hidden");
+  $("#wkErr").textContent = "";
+}
+async function openWork(c) {
+  S.workCust = c;
+  $("#wkTitle").textContent = `Công việc · ${c.name}`;
+  workReset();
+  $("#workModal").classList.remove("hidden");
+  await loadWork();
+}
+async function loadWork() {
+  const list = await api("GET", `/api/worklog?customer=${S.workCust.id}`);
+  S.workList = list;
+  $("#wkList").innerHTML = list.length ? list.map((w) => `<div class="v-row" data-id="${w.id}">
+      <div class="grow"><b>${fmtDay(w.day)}</b><div class="small wk-text">${esc(w.text)}</div></div>
+      <button class="btn small" data-wkact="edit">Sửa</button>
+      <button class="btn small danger ghost" data-wkact="del">Xoá</button></div>`).join("")
+    : `<p class="muted small">Chưa ghi việc nào cho khách này.</p>`;
+}
+$("#workForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("#wkErr").textContent = "";
+  const body = { day: e.target.day.value, text: e.target.text.value };
+  try {
+    if (S.workEdit) await api("PUT", `/api/worklog/${S.workEdit}`, body);
+    else await api("POST", "/api/worklog", { ...body, customer_id: S.workCust.id });
+    toast(S.workEdit ? "Đã sửa" : "Đã ghi");
+    workReset();
+    loadWork();
+  } catch (err) { $("#wkErr").textContent = err.message; }
+};
+$("#wkList").onclick = async (e) => {
+  const b = e.target.closest("[data-wkact]");
+  if (!b) return;
+  const id = +b.closest(".v-row").dataset.id, w = S.workList.find((x) => x.id === id);
+  if (b.dataset.wkact === "edit") {
+    S.workEdit = id;
+    const f = $("#workForm");
+    f.elements.day.value = w.day;
+    f.elements.text.value = w.text;
+    $("#wkSave").textContent = "Lưu";
+    $("#wkCancel").classList.remove("hidden");
+    f.elements.text.focus();
+    return;
+  }
+  if (!confirm(`Xoá việc ngày ${fmtDay(w.day)}?`)) return;
+  try { await api("DELETE", `/api/worklog/${id}`); if (S.workEdit === id) workReset(); loadWork(); }
+  catch (err) { toast(err.message); }
+};
+$("#wkCancel").onclick = workReset;
+$$("[data-wkclose]").forEach((b) => b.onclick = () => $("#workModal").classList.add("hidden"));
+
 async function openViewers(c) {
   S.viewCust = c;
   $("#vTitle").textContent = `Tài khoản xem · ${c.name}`;
@@ -1638,7 +1712,7 @@ $$("[data-close]").forEach((b) => b.onclick = closeDrawer);
 $$("[data-mclose]").forEach((b) => b.onclick = closeForm);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  const open = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal"].find((s) => !$(s).classList.contains("hidden"));
+  const open = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal", "#workModal"].find((s) => !$(s).classList.contains("hidden"));
   if (open) $(open).classList.add("hidden"); else closeDrawer();
 });
 $("#dPoll").onclick = async (e) => {
@@ -1724,7 +1798,7 @@ async function start() {
   timer = setInterval(() => {
     if (document.hidden) return;
     loadOverview();
-    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal"].some((s) => !$(s).classList.contains("hidden"));
+    const modalOpen = ["#wgModal", "#tModal", "#custModal", "#modal", "#nasModal", "#viewModal", "#workModal"].some((s) => !$(s).classList.contains("hidden"));
     if (S.open && !modalOpen) refreshDrawer();
     if (S.tab === "events") loadEvents();
   }, 10000);
@@ -1772,7 +1846,7 @@ start();
       } else drop(el.id);
     }).observe(el, { attributes: true, attributeFilter: ["class"] });
   };
-  ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal", "viewModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });
+  ["drawer", "modal", "nasModal", "custModal", "tModal", "wgModal", "viewModal", "workModal"].forEach((id) => { const el = $("#" + id); if (el) watch(el); });
 })();
 
 // ---------------- cài lên điện thoại như app (PWA) ----------------

@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS nas_samples (
     rx_bps REAL, tx_bps REAL, vol_pct REAL, disk_temp REAL
 );
 CREATE INDEX IF NOT EXISTS idx_nas_samples ON nas_samples(nas_id, ts);
+CREATE TABLE IF NOT EXISTS worklog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created REAL
+);
+CREATE INDEX IF NOT EXISTS idx_worklog ON worklog(customer_id, day);
 CREATE TABLE IF NOT EXISTS viewers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -192,8 +200,35 @@ class Store:
             self.db.execute("UPDATE routers SET customer_id=NULL WHERE customer_id=?", (cid,))
             self.db.execute("UPDATE nas SET customer_id=NULL WHERE customer_id=?", (cid,))
             self.db.execute("DELETE FROM viewers WHERE customer_id=?", (cid,))
+            self.db.execute("DELETE FROM worklog WHERE customer_id=?", (cid,))
             self.db.execute("DELETE FROM customers WHERE id=?", (cid,))
             self.db.commit()
+
+    # ---------- việc đã làm ở từng khách (đưa vào báo cáo tháng) ----------
+    def worklog(self, cid, day_from=None, day_to=None, limit=200):
+        sql, args = "SELECT * FROM worklog WHERE customer_id=?", [cid]
+        if day_from:
+            sql += " AND day>=?"
+            args.append(day_from)
+        if day_to:
+            sql += " AND day<=?"
+            args.append(day_to)
+        sql += " ORDER BY day DESC, id DESC LIMIT ?"
+        args.append(limit)
+        return [dict(r) for r in self._q(sql, args).fetchall()]
+
+    def worklog_item(self, wid):
+        r = self._q("SELECT * FROM worklog WHERE id=?", (wid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_worklog(self, cid, day, text):
+        return self._insert("worklog", ("customer_id", "day", "text"), {"customer_id": cid, "day": day, "text": text})
+
+    def update_worklog(self, wid, data):
+        self._update("worklog", ("day", "text"), wid, data)
+
+    def delete_worklog(self, wid):
+        self._q("DELETE FROM worklog WHERE id=?", (wid,), commit=True)
 
     # ---------- router ----------
     def _router_out(self, row):

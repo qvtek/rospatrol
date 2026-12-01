@@ -785,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.nas_api(method, p, q)
         if p == "/api/viewers" or p.startswith("/api/viewers/"):
             return self.viewers_api(method, p, q)
+        if p == "/api/worklog" or p.startswith("/api/worklog/"):
+            return self.worklog_api(method, p, q)
         if p == "/api/company":
             if method == "PUT":
                 body = self._json()
@@ -918,6 +920,46 @@ class Handler(BaseHTTPRequestHandler):
                 hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
                 return self._send(200, store.target_history(tid, hours))
 
+        return self._send(404, {"error": "không tìm thấy"})
+
+    def worklog_api(self, method, p, q):
+        """Việc đã làm ở từng khách: ngày + nội dung. Báo cáo tháng lấy ra thành mục Công việc đã thực hiện."""
+        def clean(body, partial=False):
+            out = {}
+            if "day" in body or not partial:
+                day = str(body.get("day") or "")
+                try:
+                    datetime.strptime(day, "%Y-%m-%d")
+                except ValueError:
+                    raise ValueError("Ngày không hợp lệ") from None
+                out["day"] = day
+            if "text" in body or not partial:
+                text = str(body.get("text") or "").strip()
+                if not text:
+                    raise ValueError("Chưa ghi nội dung công việc")
+                out["text"] = text[:1000]
+            return out
+        if p == "/api/worklog" and method == "GET":
+            cid = int((q.get("customer") or [0])[0])
+            return self._send(200, store.worklog(cid, (q.get("from") or [None])[0], (q.get("to") or [None])[0]))
+        if p == "/api/worklog" and method == "POST":
+            body = self._json()
+            cid = int(body.get("customer_id") or 0)
+            if not store.customer(cid):
+                raise ValueError("Khách hàng không tồn tại")
+            d = clean(body)
+            wid = store.add_worklog(cid, d["day"], d["text"])
+            return self._send(201, store.worklog_item(wid))
+        m = re.match(r"^/api/worklog/(\d+)$", p)
+        w = store.worklog_item(int(m.group(1))) if m else None
+        if not w:
+            return self._send(404, {"error": "không có dòng này"})
+        if method == "PUT":
+            store.update_worklog(w["id"], clean(self._json(), partial=True))
+            return self._send(200, store.worklog_item(w["id"]))
+        if method == "DELETE":
+            store.delete_worklog(w["id"])
+            return self._send(200, {"ok": True})
         return self._send(404, {"error": "không tìm thấy"})
 
     def viewers_api(self, method, p, q):
@@ -1315,6 +1357,7 @@ def _shutdown(signum, frame):  # noqa: ARG001
     try:
         partlog.flush(force=True)
         monitor.save()
+        monitor.flush_alerts()
     finally:
         raise SystemExit(0)
 

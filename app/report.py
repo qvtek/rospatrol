@@ -6,6 +6,7 @@
 - bảng `events`: sự cố trong tháng (giữ 90 ngày)
 """
 import html
+import math
 import json
 import time
 from datetime import date, datetime, timedelta
@@ -83,6 +84,20 @@ def fmt_pct(v, nd=2):
         return "–"
     s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
     return s.replace(".", ",") + "%"
+
+
+def fmt_day(s):
+    """'2026-12-05' → '05/12'."""
+    return "/".join(reversed(str(s).split("-")[1:]))
+
+
+def fmt_up(v):
+    """% online: đúng 100 mới ghi 100%, còn lại cắt (không làm tròn lên) 1 số lẻ: 99,8%."""
+    if v is None:
+        return "–"
+    if v >= 99.99995:
+        return "100%"
+    return f"{math.floor(v * 10) / 10:.1f}".replace(".0", "").replace(".", ",") + "%"
 
 
 def num(v, nd=0):
@@ -301,7 +316,7 @@ def legend(items):
 C_RX, C_TX, C_CPU, C_CL = "#2f7de1", "#d0741c", "#6a4ce2", "#2f7de1"
 
 
-FMT = {"dur": lambda v: fmt_dur(v), "pct": lambda v, nd=2: fmt_pct(v, nd), "num": lambda v, nd=0: num(v, nd),
+FMT = {"dur": lambda v: fmt_dur(v), "up": lambda v: fmt_up(v), "pct": lambda v, nd=2: fmt_pct(v, nd), "num": lambda v, nd=0: num(v, nd),
        "when": lambda w, tz: fmt_when(w, tz), "bytes": lambda v: fmt_bytes(v)}
 
 
@@ -564,6 +579,7 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     rep["incidents"] = inc
     rep["raw_incidents"] = raw
     rep["note"] = store.meta(f"report_note:{cid}:{month}") or ""
+    rep["work"] = sorted(store.worklog(cid, f0, f1, limit=500), key=lambda w: (w["day"], w["id"]))
     # đề xuất: đã lưu (anh Quyên đã Giữ/Sửa/Xoá) thì dùng bản lưu, chưa thì tự soạn từ số liệu
     try:
         saved = json.loads(store.meta(f"report_sugg:{cid}:{month}") or "null")
@@ -620,9 +636,9 @@ def render(rep):
     if up is None:
         summary = "Chưa có số liệu cho tháng này."
     elif outs == 0:
-        summary = f"Mạng chạy ổn định cả tháng: online {fmt_pct(up)}, không có lần rớt nào."
+        summary = f"Mạng chạy ổn định cả tháng: online {fmt_up(up)}, không có lần rớt nào."
     else:
-        summary = (f"Mạng online {fmt_pct(up)}, rớt {outs} lần, tổng thời gian mất {fmt_dur(down)}.")
+        summary = (f"Mạng online {fmt_up(up)}, rớt {outs} lần, tổng thời gian mất {fmt_dur(down)}.")
     dead = [t["t"]["name"] for d in rep["routers"] for t in d["targets"] if (t["s"]["uptime"] or 0) < 50]
     if dead:
         summary += f" Thiết bị không phản hồi phần lớn tháng: {', '.join(dead)}."
@@ -654,7 +670,7 @@ def render(rep):
   {'<div class="partial">Tháng chưa hết: số liệu tính tới ngày ' + rep['d1x'].strftime('%d/%m') + '.</div>' if rep['partial'] else ''}
   <div class="summary">{esc(summary)}</div>
   <div class="tiles">
-    <div class="tile"><span>Online</span><b>{fmt_pct(up)}</b></div>
+    <div class="tile"><span>Online</span><b>{fmt_up(up)}</b></div>
     <div class="tile"><span>Số lần rớt</span><b>{outs}</b></div>
     <div class="tile"><span>Tổng thời gian mất</span><b>{fmt_dur(down)}</b></div>
     <div class="tile"><span>Dung lượng Internet</span><b>{fmt_bytes(total_bytes)}</b></div>
@@ -674,8 +690,8 @@ def render(rep):
                 continue
             cls = "ok" if s["uptime"] >= 99.9 else "warn" if s["uptime"] >= 99 else "bad"
             h.append(f'<tr><td>{esc(d[key]["name"])}</td><td>{kind}</td>'
-                     f'<td class="r"><span class="dot {cls}"></span>{fmt_pct(s["uptime"])}'
-                     f'{arrow(s["uptime"], d["prev"]["uptime"] if d["prev"] else None, True, lambda v: fmt_pct(v), "")}</td>'
+                     f'<td class="r"><span class="dot {cls}"></span>{fmt_up(s["uptime"])}'
+                     f'{arrow(s["uptime"], d["prev"]["uptime"] if d["prev"] else None, True, lambda v: fmt_up(v), "")}</td>'
                      f'<td class="r">{s["outages"]}</td><td class="r">{fmt_dur(s["down_s"])}</td>'
                      f'<td class="r">{fmt_dur(s["longest"])}</td></tr>')
     h.append("</tbody></table>")
@@ -688,7 +704,7 @@ def render(rep):
             s = t["s"]
             kind = "WAN" if t["t"].get("kind") == "wan" else ""
             h.append(f'<tr><td>{esc(rn)}</td><td>{esc(t["t"]["name"])}{" <span class=tag>WAN</span>" if kind else ""}</td>'
-                     f'<td class="r">{fmt_pct(s["uptime"])}</td><td class="r">{s["outages"]}</td>'
+                     f'<td class="r">{fmt_up(s["uptime"])}</td><td class="r">{s["outages"]}</td>'
                      f'<td class="r">{fmt_dur(s["down_s"])}</td>'
                      f'<td class="r">{num(t["rtt"], 1) + " ms" if t["rtt"] is not None else "–"}</td>'
                      f'<td class="r">{fmt_pct(t["loss"], 1) if t["loss"] is not None else "–"}</td></tr>')
@@ -768,14 +784,22 @@ def render(rep):
             '<button type="button" data-a="undo">Lấy lại</button></span>')
         lis.append(f'<li class="sg st-{esc(st)}" data-id="{esc(x.get("id"))}"><div class="sg-text">{esc(x.get("text"))}</div>{btns}</li>')
     n_new = sum(1 for x in items if (x.get("st") or "new") == "new")
+    # chỉ 1 ý thì viết thành đoạn, không đánh số; từ 2 ý trở lên mới đánh số
+    n_shown = sum(1 for x in items if x.get("st") != "del")
     tools = "" if ro else (
         f'<div class="sg-bar no-print"><span id="sgCount" class="muted small">'
         f'{n_new} đề xuất chưa duyệt. Dòng nào bấm Xoá sẽ không in ra.</span>'
         '<span class="grow"></span><button type="button" class="tb-btn" id="sgAdd">+ Thêm ý</button>'
         '<button type="button" class="tb-btn" id="sgReset">Soạn lại từ số liệu</button></div>')
-    h.append(f"""<section class="page last" id="sgSec"><h2>Đề xuất</h2>
+    work = ""
+    if rep.get("work"):
+        rows = "".join(f'<tr><td class="nw">{esc(fmt_day(w["day"]))}</td><td class="wk">{esc(w["text"])}</td></tr>'
+                       for w in rep["work"])
+        work = (f'<h2>Công việc đã thực hiện</h2><table class="work"><tr><th class="nw">Ngày</th><th>Nội dung</th></tr>'
+                f'{rows}</table>')
+    h.append(f"""<section class="page last" id="sgSec">{work}<h2 class="sg-h">Đề xuất</h2>
 {tools}
-<ol class="sugg" id="sugg">{''.join(lis)}</ol>
+<ol class="sugg{' one' if n_shown == 1 else ''}" id="sugg">{''.join(lis)}</ol>
 <div id="note" class="note{' ro' if ro else ''}"{'' if ro else ' contenteditable="true"'} data-ph="Ghi chú thêm (không bắt buộc, tự lưu).">{esc(rep['note'])}</div>
 <div class="contact">
   <div class="c-title">Liên hệ hỗ trợ kỹ thuật</div>
@@ -810,6 +834,7 @@ def render(rep):
       : 'Đã duyệt hết. Dòng bị xoá sẽ không in ra.';
     var shown=it.filter(function(x){{return x.st!=='del';}}).length;
     document.getElementById('sgSec').classList.toggle('sg-empty', !shown && !el.innerText.trim());
+    list.classList.toggle('one', shown===1);
   }}
   function save(){{ count(); post('/api/report/sugg',{{items:items()}}); }}
   function setSt(li,st){{ li.className=li.className.replace(/st-\\w+/,'st-'+st); }}
@@ -951,7 +976,7 @@ def _router_html(rep, d):
                    '<th class="r">Rớt link</th></tr></thead><tbody>')
         for i in ifs:
             out.append(f'<tr><td>{esc(i["name"])}</td><td class="muted">{esc(i.get("comment") or i.get("type") or "")}</td>'
-                       f'<td class="r">{fmt_pct(i["up_pct"], 1)}</td><td class="r">{fmt_bytes(i["rx_bytes"])}</td>'
+                       f'<td class="r">{fmt_up(i["up_pct"])}</td><td class="r">{fmt_bytes(i["rx_bytes"])}</td>'
                        f'<td class="r">{fmt_bytes(i["tx_bytes"])}</td>'
                        f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td>'
                        f'<td class="r">{i["link_downs"] or ""}</td></tr>')
@@ -977,7 +1002,7 @@ def _ap_html(rep, d):
         return "".join(out)
     if d["no_clients"] or d["cl_avg"] is None:
         out.append(f"""<div class="tiles">
-  <div class="tile"><span>Online</span><b>{fmt_pct(s['uptime'])}</b></div>
+  <div class="tile"><span>Online</span><b>{fmt_up(s['uptime'])}</b></div>
   <div class="tile"><span>CPU TB</span><b>{fmt_pct(s['cpu_avg'], 0)}</b></div>
   <div class="tile"><span>Tốc độ cao nhất</span><b>{fmt_bps(s['rx_max'])}</b></div>
   <div class="tile"><span>Dữ liệu qua AP</span><b>{fmt_bytes(s['rx_bytes'] + s['tx_bytes'])}</b></div>
@@ -1005,7 +1030,7 @@ def _ap_html(rep, d):
                    '<th class="r">Đông nhất</th><th>Lúc</th><th class="r">Dung lượng</th><th class="r">CPU max</th>'
                    '<th class="r">Khởi động lại</th></tr></thead><tbody>')
         for x in d["aps"]:
-            out.append(f'<tr><td>{esc(x["label"])}</td><td class="r">{fmt_pct(x["up_pct"], 1)}</td>'
+            out.append(f'<tr><td>{esc(x["label"])}</td><td class="r">{fmt_up(x["up_pct"])}</td>'
                        f'<td class="r">{num(x["cl_avg"], 1)}</td><td class="r">{num(x["cl_max"])}</td>'
                        f'<td class="nw small">{esc(fmt_when(x["pk"][1], rep["tz"])) if x["pk"] else ""}</td>'
                        f'<td class="r">{fmt_bytes(x["bytes"])}</td><td class="r">{fmt_pct(x["cpu_max"], 0)}</td>'
@@ -1037,7 +1062,7 @@ def _ap_html(rep, d):
         out.append('<h3>Từng cổng / radio</h3><table><thead><tr><th>Cổng</th><th class="r">Lên</th><th class="r">Nhận</th>'
                    '<th class="r">Gửi</th><th class="r">Cao nhất</th></tr></thead><tbody>')
         for i in d["ifs"]:
-            out.append(f'<tr><td>{esc(i["name"])}</td><td class="r">{fmt_pct(i["up_pct"], 1)}</td>'
+            out.append(f'<tr><td>{esc(i["name"])}</td><td class="r">{fmt_up(i["up_pct"])}</td>'
                        f'<td class="r">{fmt_bytes(i["rx_bytes"])}</td><td class="r">{fmt_bytes(i["tx_bytes"])}</td>'
                        f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td></tr>')
         out.append("</tbody></table>")
@@ -1057,7 +1082,7 @@ def _nas_html(rep, d):
         out.append('<p class="muted">Chưa có số liệu trong tháng.</p></section>')
         return "".join(out)
     out.append(f"""<div class="tiles">
-  <div class="tile"><span>Online</span><b>{fmt_pct(s['uptime'])}</b></div>
+  <div class="tile"><span>Online</span><b>{fmt_up(s['uptime'])}</b></div>
   <div class="tile"><span>CPU TB</span><b>{fmt_pct(s['cpu_avg'], 0)}</b></div>
   <div class="tile"><span>Nhiệt độ cao nhất</span><b>{num(s['temp_max'])}°C</b></div>
   <div class="tile"><span>Dữ liệu qua mạng</span><b>{fmt_bytes(s['rx_bytes'] + s['tx_bytes'])}</b></div>
@@ -1154,6 +1179,9 @@ tr.maint td{color:var(--muted)}
 .note:empty:before{content:attr(data-ph);color:var(--muted)}
 .note.ro{border:none;padding:0;min-height:0}.note.ro:empty{display:none}
 .sugg{margin:8px 0 12px;padding-left:20px}
+.sugg.one{list-style:none;padding-left:0}
+.work td.wk{white-space:pre-wrap}.work .nw{width:52px;white-space:nowrap}
+.work+h2{margin-top:18px}
 .sg{margin:0 0 8px;padding:6px 8px;border-radius:8px;border:1px solid transparent}
 .sg-text{white-space:pre-wrap;outline:none}
 .sg-text[contenteditable="true"]{background:#fff;border:1px dashed #9aa3b0;border-radius:6px;padding:4px 6px}
@@ -1174,7 +1202,7 @@ tr.maint td{color:var(--muted)}
   table,tr,.tiles,.chart,.blk{break-inside:avoid}h2,h3{break-after:avoid}
   .note{border:none;padding:0}.note:empty{display:none}
   .sg{background:none!important;border:none!important;padding:0;margin-bottom:6px}.sg.st-del{display:none}
-  .sg-empty h2,.sg-empty .sugg{display:none}
+  .sg-empty h2.sg-h,.sg-empty .sugg{display:none}
 }
 @media (max-width:700px){.tiles{grid-template-columns:repeat(2,1fr)}.page{padding:16px}.tb-hint{display:none}}
 """

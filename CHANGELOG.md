@@ -3,6 +3,11 @@
 ## 0.4.10 (01/12/2026)
 
 - Widget cho Homepage (gethomepage): `GET /api/widget` trả về số thiết bị Đang chạy / Mất kết nối / Cảnh báo (giống ô tóm tắt trên Tổng quan). Bật bằng biến `ROSPATROL_WIDGET_TOKEN`, gửi khoá qua header `Authorization: Bearer …`. Chỉ có con số, không lộ tên hay IP. Cách cấu hình `customapi` xem README.
+- Gom tin khi cả chỗ rớt cùng lúc: trong 60 giây (`ALERT_GROUP_S`), các tin mất kết nối của cùng một khách (router, NAS, AP, AP trong cụm, thiết bị ping) gộp thành 1 tin "N thiết bị mất kết nối cùng lúc"; tin có lại và khởi động lại cũng gộp. Chỉ 1 tin thì gửi như cũ. CPU, nhiệt, ổ, nghẽn… vẫn gửi riêng ngay.
+- Ghi công việc đã làm ở từng khách: nút **Công việc** ở thẻ khách (tab Khách hàng), mỗi dòng có ngày + nội dung, sửa/xoá được. Báo cáo tháng có thêm mục **Công việc đã thực hiện** (chỉ hiện khi tháng đó có ghi).
+- Báo cáo tháng: phần Đề xuất chỉ có 1 ý thì viết thành đoạn, không đánh số.
+- % online: đúng 100 mới ghi "100%", còn lại cắt 1 số lẻ, không làm tròn lên, dấu phẩy ("99,8%", "98%"). Áp dụng cho thẻ, bảng chi tiết, biểu đồ, báo cáo.
+- Bảng chi tiết: dòng dưới tên tách 2 dòng. Dòng 2 là "Kết nối: host:cổng (API / API-SSL / API qua WireGuard / SNMP)" kèm Identity (router), Tên máy (NAS) hoặc Cụm (Aruba). Tài khoản chỉ xem vẫn không thấy dòng này.
 
 ## 0.4.9 (01/12/2026)
 

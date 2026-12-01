@@ -110,6 +110,11 @@ class Monitor:
         self.vol_alert = float(cfg.get("VOLUME_ALERT", 90))
         self.ap_util_alert = float(cfg.get("AP_UTIL_ALERT", 80))      # % độ nghẽn kênh của một radio
         self.ap_client_alert = int(cfg.get("AP_CLIENT_ALERT", 60))     # số client trên một AP, 0 = tắt
+        # Gom tin: trong GROUP_S giây, các tin rớt (hoặc có lại) của cùng một khách gộp thành 1 tin.
+        # Cúp điện một chỗ là router, AP, NAS, thiết bị ping rớt gần như cùng lúc; không gom thì Gotify réo cả chục tin.
+        self.group_s = float(cfg.get("ALERT_GROUP_S", 60))
+        self._pend = {}
+        self._plock = threading.Lock()
         self.state = {}
         self.tstate = {}
         self.nstate = {}
@@ -209,8 +214,73 @@ class Monitor:
             if c and c.get("tg_chat"):
                 extra.append(c["tg_chat"])
         head = title or router["name"]
-        self.notifier.send(f"{ICONS.get(level, '')} {head}", msg, priority, extra_chats=extra)
+        phase = self._phase(level, kind)
+        if phase and self.group_s > 0:
+            self._queue(router.get("customer_id"), phase, head, msg, priority, extra)
+        else:
+            self.notifier.send(f"{ICONS.get(level, '')} {head}", msg, priority, extra_chats=extra)
         return True
+
+    # ---------- gom tin ----------
+    _DOWN_KINDS = ("down", "target", "apdown")
+    _UP_KINDS = ("up", "target", "apdown", "reboot")
+
+    @classmethod
+    def _phase(cls, level, kind):
+        """Tin nào được gom: mất kết nối, có lại, khởi động lại. Còn CPU, nhiệt, ổ, nghẽn… gửi riêng như cũ."""
+        if level == "down" and kind in cls._DOWN_KINDS:
+            return "down"
+        if (level == "up" and kind in cls._UP_KINDS) or (level == "warn" and kind == "reboot"):
+            return "up"
+        return None
+
+    def _queue(self, cid, phase, head, msg, priority, extra):
+        key = (cid, phase)
+        with self._plock:
+            g = self._pend.get(key)
+            if g is None:
+                g = self._pend[key] = {"items": [], "extra": list(extra), "prio": priority}
+                t = threading.Timer(self.group_s, self._flush_group, args=(key,))
+                t.daemon = True
+                g["timer"] = t
+                t.start()
+            g["items"].append((head, msg))
+            g["prio"] = max(g["prio"], priority)
+
+    def _flush_group(self, key, wait=False):
+        with self._plock:
+            g = self._pend.pop(key, None)
+        if not g:
+            return
+        cid, phase = key
+        items = g["items"]
+        icon = ICONS["down" if phase == "down" else "up"]
+        if len(items) == 1:
+            head, msg = items[0]
+            self.notifier.send(f"{icon} {head}", msg, g["prio"], extra_chats=g["extra"], wait=wait)
+            return
+        c = self.store.customer(cid) if cid else None
+        who = c["name"] if c else "Thiết bị chưa gán khách"
+        heads = list(dict.fromkeys(h for h, _ in items))
+        if phase == "down":
+            title = f"{icon} {who}: {len(heads)} thiết bị mất kết nối cùng lúc" if len(heads) > 1 \
+                else f"{icon} {heads[0]}: {len(items)} cảnh báo"
+            lead = "Rớt gần như cùng lúc, có thể do cúp điện hoặc đứt đường mạng chung.\n" if len(heads) > 1 else ""
+        else:
+            title = f"{icon} {who}: {len(heads)} thiết bị đã có lại" if len(heads) > 1 \
+                else f"{icon} {heads[0]}: {len(items)} thông báo"
+            lead = ""
+        lines = [f"• {h}: {m}" if len(heads) > 1 else f"• {m}" for h, m in items]
+        self.notifier.send(title, lead + "\n".join(lines), g["prio"], extra_chats=g["extra"], wait=wait)
+
+    def flush_alerts(self):
+        """Gửi ngay các tin đang chờ gom (lúc tắt app)."""
+        with self._plock:
+            keys = list(self._pend)
+            for k in keys:
+                self._pend[k]["timer"].cancel()
+        for k in keys:
+            self._flush_group(k, wait=True)
 
     # ---------- router ----------
     def process(self, router, res):

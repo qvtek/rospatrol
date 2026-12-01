@@ -328,7 +328,7 @@ const Charts = (() => {
     }
     c.inc = inc;
     if (opt.summary) {
-      const p = pct == null ? "–" : pct >= 99.995 ? "100%" : pct.toFixed(pct >= 99 ? 2 : 1) + "%";
+      const p = pct == null ? "–" : pct >= 99.99995 ? "100%" : String(Math.floor(pct * 10) / 10).replace(".", ",") + "%";
       opt.summary.innerHTML = `<b class="${pct == null ? "" : pct >= 99.9 ? "ok-t" : pct >= 99 ? "warn-t" : "bad-t"}">${p}</b> online`
         + (inc.length ? ` · ${inc.length} lần mất kết nối · tổng ${opt.fmtDur(down)}` : down > opt.bucket ? ` · chập chờn, mất khoảng ${opt.fmtDur(down)}` : rows.length ? " · không có sự cố" : "");
     }
@@ -357,7 +357,7 @@ const Charts = (() => {
     const r = document.createElement("div");
     r.className = "tip-r";
     const b = document.createElement("b");
-    b.textContent = s.v == null ? "–" : (s.v * 100).toFixed(s.v >= 0.999 ? 0 : 1) + "%";
+    b.textContent = s.v == null ? "–" : s.v >= 0.9999995 ? "100%" : String(Math.floor(s.v * 1000) / 10).replace(".", ",") + "%";
     const sp = document.createElement("span");
     sp.textContent = txt;
     r.append(b, sp);
