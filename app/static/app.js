@@ -610,9 +610,11 @@ async function openDrawer(id, kind = "router") {
   S.openKind = kind;
   $("#drawer").classList.remove("hidden");
   $("#maintMenu").classList.add("hidden");
+  // hiện ngay tên thiết bị đang có sẵn trong danh sách, khỏi màn hình trống trong lúc chờ tải
+  const o = (kind === "nas" ? S.nas : S.routers).find((x) => x.id === id);
   $("#dBody").innerHTML = `<p class="muted">Đang tải…</p>`;
-  $("#dTitle").textContent = "";
-  $("#dSub").textContent = "";
+  $("#dTitle").textContent = o ? o.name : "";
+  $("#dSub").textContent = o ? [custName(o.customer_id), o.site].filter(Boolean).join(" · ") : "";
   await refreshDrawer(true);
 }
 // nút ⤢: bảng chi tiết chiếm toàn màn hình (nhớ lựa chọn trên trình duyệt này)

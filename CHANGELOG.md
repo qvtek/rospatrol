@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.4.6 (01/12/2026)
+
+- Sửa: AP trong cụm (và router, NAS, thiết bị ping) đang rớt mà RosPatrol khởi động lại (cập nhật bản mới, restart container) thì lúc có lại không báo "đã có lại", Nhật ký cũng không ghi. Trạng thái cảnh báo giờ lưu xuống DB (meta `alert_state`) mỗi vòng đọc và lúc tắt, khởi động lại thì nạp lên.
+- Thông báo "có lại" của AP trong cụm, ổ NAS, RAID… ghi thêm đã rớt bao lâu (vd. "AP AP2 đã có lại sau 12 phút").
+- Điện thoại: bấm vào thẻ thiết bị không còn loé màu xanh cả vùng danh sách (tắt tap highlight của Chrome Android, thay bằng đổi nền nhẹ của chính thẻ); bảng chi tiết hiện ngay tên thiết bị trong lúc tải.
+
 ## 0.4.5 (30/11/2026)
 
 - **Báo cáo tháng tự soạn phần Đề xuất** từ số liệu (`app/suggest.py`, chạy theo luật, không dùng AI, không gửi dữ liệu ra ngoài). Giọng viết ngắn, có số liệu, tên thiết bị, ngày giờ; xưng "bên em", gọi khách "anh". Mỗi dòng có nút Giữ / Sửa / Xoá (Xoá thì không in, có Lấy lại), thêm ý riêng, Soạn lại từ số liệu. Lưu theo khách + tháng (`report_sugg:<khách>:<tháng>`, `POST /api/report/sugg`). Dòng chưa duyệt tô vàng trên màn hình; khi in chỉ còn danh sách đánh số. Xoá hết thì mục Đề xuất không in.

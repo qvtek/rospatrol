@@ -114,6 +114,53 @@ class Monitor:
         self.tstate = {}
         self.nstate = {}
         self.lock = threading.Lock()
+        self._saved = None
+        self.load()
+
+    # ---------- giữ trạng thái qua lần khởi động lại ----------
+    # Trước 0.4.6 trạng thái chỉ nằm trong RAM: cập nhật bản mới / khởi động lại container lúc một thiết bị
+    # (hay một AP trong cụm) đang rớt thì khi nó có lại không còn ai nhớ là nó đã rớt, nên không báo "có lại".
+    _SKIP = ("data", "error", "cnt")
+
+    def _dump(self):
+        def clean(st):
+            out = {k: v for k, v in st.items() if k not in self._SKIP}
+            if isinstance(out.get("disk_ids"), set):
+                out["disk_ids"] = sorted(out["disk_ids"])
+            return out
+        with self.lock:
+            return {"r": {str(k): clean(v) for k, v in self.state.items()},
+                    "t": {str(k): clean(v) for k, v in self.tstate.items()},
+                    "n": {str(k): clean(v) for k, v in self.nstate.items()}}
+
+    def save(self):
+        try:
+            raw = json.dumps(self._dump(), ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            return
+        if raw != self._saved:
+            self.store.set_meta("alert_state", raw)
+            self._saved = raw
+
+    def load(self):
+        try:
+            d = json.loads(self.store.meta("alert_state") or "{}")
+        except ValueError:
+            return
+        for key, target in (("r", self.state), ("t", self.tstate), ("n", self.nstate)):
+            for k, v in (d.get(key) or {}).items():
+                if not isinstance(v, dict):
+                    continue
+                v["fails"] = 0
+                if "disk_ids" in v:
+                    v["disk_ids"] = set(v["disk_ids"] or [])
+                # trạng thái "warn" (đọc lỗi một lần) không cần giữ; "down" và các cờ cảnh báo thì giữ
+                if v.get("status") == "warn":
+                    v["status"] = "online"
+                try:
+                    target[int(k)] = v
+                except ValueError:
+                    pass
 
     # ---------- truy vấn ----------
     def get(self, rid):
@@ -286,13 +333,15 @@ class Monitor:
         """Báo một lần khi vấn đề xuất hiện, báo hết khi vấn đề qua. Trạng thái nằm trong st['flags']."""
         flags = st.setdefault("flags", {})
         if active and key not in flags:
-            flags[key] = {"level": level, "text": msg_on}
+            flags[key] = {"level": level, "text": msg_on, "since": time.time()}
             self._event(nas, level, key.split(":")[0], msg_on, priority=priority, nas=True)
         elif active:
             flags[key]["text"] = msg_on
         elif not active and key in flags:
-            flags.pop(key)
+            old = flags.pop(key)
             if msg_off:
+                if old.get("level") == "down" and old.get("since"):
+                    msg_off = f"{msg_off.rstrip('.')} sau {fmt_duration(time.time() - old['since'])}."
                 self._event(nas, "up", key.split(":")[0], msg_off, notify=notify_off, nas=True)
 
     def process_nas(self, nas, res):

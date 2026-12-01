@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 
 CFG = dict(os.environ)
 
@@ -173,6 +173,7 @@ def poller():
             last_cleanup = start
         roller.tick(start)
         partlog.flush()
+        monitor.save()
         time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
 
 
@@ -1258,6 +1259,7 @@ def _shutdown(signum, frame):  # noqa: ARG001
     # docker stop / cập nhật bản mới: ghi nốt số liệu từng phần đang cộng dồn rồi mới thoát
     try:
         partlog.flush(force=True)
+        monitor.save()
     finally:
         raise SystemExit(0)
 
