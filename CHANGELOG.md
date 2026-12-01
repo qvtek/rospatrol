@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.10 (01/12/2026)
+
+- Widget cho Homepage (gethomepage): `GET /api/widget` trả về số thiết bị Đang chạy / Mất kết nối / Cảnh báo (giống ô tóm tắt trên Tổng quan). Bật bằng biến `ROSPATROL_WIDGET_TOKEN`, gửi khoá qua header `Authorization: Bearer …`. Chỉ có con số, không lộ tên hay IP. Cách cấu hình `customapi` xem README.
+
 ## 0.4.9 (01/12/2026)
 
 - Bảng AP trong chi tiết cụm: AP chưa đặt tên không còn lặp dòng "model · IP" 2 lần, dòng dưới hiện MAC (để tra trên Aruba khi cần).

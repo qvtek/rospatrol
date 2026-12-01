@@ -198,8 +198,41 @@ Tab **Cài đặt** có nút gửi thử thông báo và xem trước bản tin 
 | `TZ` | Asia/Ho_Chi_Minh | múi giờ |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | | kênh Telegram chung |
 | `GOTIFY_URL` / `GOTIFY_TOKEN` | | kênh Gotify |
+| `ROSPATROL_WIDGET_TOKEN` | trống | khoá cho widget Homepage (`/api/widget`); trống thì tắt |
 | `ROSPATROL_SECRET` | trống | chuỗi bí mật dùng làm khoá mã hoá, thay cho file `secret.key` |
 | `ROSPATROL_DEMO` | | đặt `1` để chạy với router giả |
+
+## Widget cho Homepage
+
+Đưa 3 số Đang chạy / Mất kết nối / Cảnh báo lên [Homepage](https://gethomepage.dev) bằng widget `customapi`. Đặt một chuỗi ngẫu nhiên vào `ROSPATROL_WIDGET_TOKEN` (vd. `openssl rand -hex 24`) rồi khởi động lại container. Endpoint chỉ trả về con số, không có tên thiết bị hay IP:
+
+```
+GET /api/widget   (header Authorization: Bearer <khoá>)
+{"total": 12, "online": 11, "down": 1, "warning": 2, "targets_down": 1}
+```
+
+Trong `services.yaml` của Homepage:
+
+```yaml
+- RosPatrol:
+    icon: mikrotik.svg
+    href: https://rospatrol.example.com
+    widget:
+      type: customapi
+      url: http://rospatrol:8080/api/widget
+      refreshInterval: 30000
+      headers:
+        Authorization: Bearer {{HOMEPAGE_VAR_ROSPATROL_KEY}}
+      mappings:
+        - field: online
+          label: Online
+        - field: down
+          label: Offline
+        - field: warning
+          label: Warning
+```
+
+Số đếm giống ô tóm tắt trên Tổng quan: router + NAS + AP đang bật; Cảnh báo là thiết bị chưa rớt mà đang chập chờn, CPU/nhiệt cao, WAN rớt, thiết bị ping không phản hồi, hoặc NAS/AP có lỗi.
 
 ## Dữ liệu và bảo mật
 

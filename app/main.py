@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.9"
+VERSION = "0.4.10"
 
 CFG = dict(os.environ)
 
@@ -47,6 +47,7 @@ PORT = int(CFG.get("PORT", 8080))
 POLL_INTERVAL = max(10, int(CFG.get("POLL_INTERVAL", 30)))
 RETENTION_DAYS = int(CFG.get("RETENTION_DAYS", 14))
 UI_PASSWORD = env("PASSWORD")
+WIDGET_TOKEN = env("WIDGET_TOKEN")  # khoá cho widget Homepage (/api/widget); trống thì tắt
 DEMO = env("DEMO") in ("1", "true", "yes")
 DEFAULTS = {"user": CFG.get("ROUTER_USER", ""), "password": CFG.get("ROUTER_PASS", "")}
 DIGEST_TIME = CFG.get("DIGEST_TIME", "08:00")
@@ -183,6 +184,39 @@ def poller():
         partlog.flush()
         monitor.save()
         time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
+
+
+def widget_summary():
+    """3 số giống ô tóm tắt trên Tổng quan, cho widget Homepage (gethomepage)."""
+    up = down = warn = targets_down = total = 0
+    for r in store.routers():
+        if not r.get("enabled"):
+            continue
+        o = public_router(r)
+        st = o["state"]
+        total += 1
+        s = st.get("status")
+        if s == "online":
+            up += 1
+            targets_down += o.get("targets_down") or 0
+        if s == "down":
+            down += 1
+        elif (s == "warn" or st.get("cpu_alerted") or st.get("temp_alerted")
+              or st.get("wan_ok") is False or o.get("targets_down")):
+            warn += 1
+    for n in store.nas_list():
+        if not n.get("enabled"):
+            continue
+        st = public_nas(n)["state"]
+        total += 1
+        s = st.get("status")
+        if s == "online":
+            up += 1
+        if s == "down":
+            down += 1
+        elif s == "warn" or (s == "online" and st.get("flags")):
+            warn += 1
+    return {"total": total, "online": up, "down": down, "warning": warn, "targets_down": targets_down}
 
 
 # ---------------- đăng nhập ----------------
@@ -526,6 +560,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ingest(p[len("/api/ingest/"):])
             if method == "GET" and p == "/report":
                 return self.report_page(q)
+            if method == "GET" and p == "/api/widget":
+                return self.widget()
             if not p.startswith("/api/"):
                 return self._send(404, {"error": "không tìm thấy"})
             # chống CSRF: lệnh thay đổi phải có header riêng mà trang khác không gửi được
@@ -547,6 +583,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             print(f"[http] {method} {p}: {e!r}", flush=True)
             return self._send(500, {"error": str(e)})
+
+    def widget(self):
+        """Số liệu cho widget Homepage. Cần ROSPATROL_WIDGET_TOKEN, gửi qua header
+        Authorization: Bearer <khoá> (hoặc X-API-Key). Chỉ trả về con số, không có tên hay IP."""
+        if not WIDGET_TOKEN:
+            return self._send(404, {"error": "chưa bật widget (ROSPATROL_WIDGET_TOKEN)"})
+        auth = self.headers.get("Authorization") or ""
+        key = auth[7:].strip() if auth.lower().startswith("bearer ") else (self.headers.get("X-API-Key") or "")
+        if not key or not hmac.compare_digest(key.encode(), WIDGET_TOKEN.encode()):
+            return self._send(401, {"error": "sai khoá widget"})
+        return self._send(200, widget_summary())
 
     def report_page(self, q):
         """Báo cáo tháng của một khách: /report?customer=<id>&month=YYYY-MM (khách chỉ xem được của mình)."""
