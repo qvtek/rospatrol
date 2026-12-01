@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.8 (01/12/2026)
+
+- AP chưa đặt tên (Aruba để tên bằng MAC) giờ hiện model + IP, vd. "325 · 172.16.1.136", ở cảnh báo Telegram/Gotify, Nhật ký, bảng AP và cột AP của danh sách client. Dòng Nhật ký cũ vẫn giữ MAC.
+
 ## 0.4.7 (01/12/2026)
 
 - Xét cảnh báo trước, lưu số liệu cho báo cáo tháng sau; phần lưu số liệu có lỗi gì cũng chỉ ghi log (`[parts] …`), không chặn cảnh báo nữa.

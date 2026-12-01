@@ -202,6 +202,12 @@ def _aruba(s, ai, did, now):
         }
         if conductor and ap_list[mac]["ip"] == conductor:
             ap_list[mac]["conductor"] = True
+        # AP chưa đặt tên (Aruba để tên = MAC): gọi theo model + IP cho dễ nhận ra, MAC vẫn giữ trong "mac"
+        a = ap_list[mac]
+        if a["name"].replace("-", ":").lower() == mac.lower():
+            lbl = " · ".join(x for x in (a["model"], a["ip"]) if x)
+            if lbl:
+                a["name"] = lbl
 
     radio_by_mac = {}
     for idx, r in radios.items():
