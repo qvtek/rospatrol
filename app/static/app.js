@@ -912,7 +912,8 @@ async function refreshAp(full, chartsOnly) {
   const has6 = aps.some((a) => (a.radios || []).some((r) => r.band === "6G"));
   const apRows = aps.map((a) => `<tr>
       <td><span class="st-dot" style="background:var(${a.up ? "--ok" : "--bad"})"></span><b>${esc(a.name)}</b>${a.conductor ? ` <span class="badge">VC</span>` : ""}
-        <div class="muted small">${esc([a.model, a.ip].filter(Boolean).join(" · "))}</div></td>
+        ${(() => { const sub = [a.model, a.ip].filter(Boolean).join(" · ");
+          return sub && sub !== a.name ? `<div class="muted small">${esc(sub)}</div>` : `<div class="muted small">${esc(a.mac || "")}</div>`; })()}</td>
       <td class="r" data-l="Client"><b>${a.up ? a.clients : "–"}</b></td>
       ${radioCell(a, "2.4G")}${radioCell(a, "5G")}${has6 ? radioCell(a, "6G") : ""}
       <td class="r" data-l="Băng thông"><span class="dn">↓ ${fmtBps(a.rx_bps)}</span><br><span class="up">↑ ${fmtBps(a.tx_bps)}</span></td>
