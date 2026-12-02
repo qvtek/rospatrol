@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.4.11 (03/12/2026)
+
+- Báo cáo tháng, độ nghẽn kênh Wi-Fi: đếm thêm thời gian kênh bận trên 50% (`busy_s` trong `radio:`, có từ 03/12). Trước đây lấy trung bình cả ngày, tính luôn ban đêm nên kênh nào cũng chỉ 7–18% dù giờ làm lên 80%, luật đề xuất không bao giờ báo. Bảng "Radio nghẽn nhất" đổi cột "Nghẽn TB" thành "Nghẽn trên 50%" (vd. "2 giờ 10 phút/ngày"), xếp theo cột này. Đề xuất đổi kênh khi kênh nghẽn trung bình từ 1 giờ mỗi ngày.
+- Báo cáo tháng: bỏ radio cả kỳ không có máy nào và không bận (vd. radio 2.4G không phát SSID).
+
 ## 0.4.10 (01/12/2026)
 
 - Widget cho Homepage (gethomepage): `GET /api/widget` trả về số thiết bị Đang chạy / Mất kết nối / Cảnh báo (giống ô tóm tắt trên Tổng quan). Bật bằng biến `ROSPATROL_WIDGET_TOKEN`, gửi khoá qua header `Authorization: Bearer …`. Chỉ có con số, không lộ tên hay IP. Cách cấu hình `customapi` xem README.

@@ -86,6 +86,9 @@ def fmt_pct(v, nd=2):
     return s.replace(".", ",") + "%"
 
 
+BUSY_SINCE = "2026-12-03"   # ngày bắt đầu đếm thời gian nghẽn (busy_s) trong radio: — bản 0.4.11
+
+
 def fmt_day(s):
     """'2026-12-05' → '05/12'."""
     return "/".join(reversed(str(s).split("-")[1:]))
@@ -483,18 +486,26 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                 mac, _, idx = name[6:].rpartition("/")
                 u = nz = cl = None
                 chs = []
+                busy = 0.0
                 for _x, d in dp:
+                    busy += d.get("busy_s", 0) or 0
                     u = merge_stat(u, d.get("util"))
                     nz = merge_stat(nz, d.get("noise"))
                     cl = merge_stat(cl, d.get("clients"))
                     for c in d.get("channels", []):
                         if c not in chs:
                             chs.append(c)
+                # radio cả kỳ không có máy nào và không bận (vd. 2.4G không phát SSID) thì bỏ, khỏi làm dài bảng
+                if (not cl or not cl[2]) and (not u or not u[2]):
+                    continue
+                # ngày tính thời gian nghẽn: chỉ những ngày đã có bộ đếm busy_s (từ 0.4.11, kể cả ngày đếm ra 0)
+                busy_days = sum(1 for day, _d in dp if day >= BUSY_SINCE)
                 radios.append({"ap": labels.get(mac, mac), "band": dp[-1][1].get("band"), "util_avg": avg_stat(u),
                                "pk": peak_of(dp, "util"),
                                "util_max": u[2] if u else None, "noise_max": nz[2] if nz else None,
-                               "cl_avg": avg_stat(cl), "channels": chs})
-        radios.sort(key=lambda x: -(x["util_avg"] or 0))
+                               "cl_avg": avg_stat(cl), "channels": chs,
+                               "busy_s": busy if busy_days else None, "busy_days": busy_days})
+        radios.sort(key=lambda x: (-(x["busy_s"] or 0), -(x["util_max"] or 0)))
         ssids = []
         for name, dp in pp.items():
             if name.startswith("ssid:"):
@@ -1038,12 +1049,14 @@ def _ap_html(rep, d):
         out.append("</tbody></table>")
     if d["radios"]:
         out.append('<h3>Radio nghẽn nhất</h3><table><thead><tr><th>AP</th><th>Băng tần</th><th>Kênh</th>'
-                   '<th class="r">Nghẽn TB</th><th class="r">Nghẽn max</th><th>Lúc</th><th class="r">Client TB</th>'
+                   '<th class="r">Nghẽn trên 50%</th><th class="r">Nghẽn max</th><th>Lúc</th><th class="r">Client TB</th>'
                    '<th class="r">Nhiễu max</th></tr></thead><tbody>')
         for x in d["radios"][:8]:
-            cls = "bad" if (x["util_avg"] or 0) >= 60 else "warn" if (x["util_avg"] or 0) >= 40 else ""
+            per = x["busy_s"] / x["busy_days"] if x.get("busy_s") is not None and x["busy_days"] else None
+            cls = "" if per is None else "bad" if per >= 7200 else "warn" if per >= 1800 else ""
+            busy = "–" if per is None else "0" if per < 60 else fmt_dur(per) + "/ngày"
             out.append(f'<tr><td>{esc(x["ap"])}</td><td>{esc(x["band"] or "")}</td><td>{esc(", ".join(x["channels"]))}</td>'
-                       f'<td class="r {cls}">{fmt_pct(x["util_avg"], 0)}</td><td class="r">{fmt_pct(x["util_max"], 0)}</td>'
+                       f'<td class="r nw {cls}">{busy}</td><td class="r">{fmt_pct(x["util_max"], 0)}</td>'
                        f'<td class="nw small">{esc(fmt_when(x["pk"][1], rep["tz"])) if x["pk"] else ""}</td>'
                        f'<td class="r">{num(x["cl_avg"], 1)}</td>'
                        f'<td class="r">{num(x["noise_max"]) + " dBm" if x["noise_max"] is not None else "–"}</td></tr>')

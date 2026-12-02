@@ -95,6 +95,8 @@ def counter(d, key, raw):
     d["_" + key] = raw
 
 
+BUSY_UTIL = 50  # % bận kênh từ ngưỡng này trở lên thì tính là nghẽn (busy_s trong radio:)
+
 class PartLog:
     def __init__(self, store, tz, poll_interval):
         self.store, self.tz, self.poll = store, tz, poll_interval
@@ -315,6 +317,9 @@ class PartLog:
                         chs.append(str(ch))
                 stat(r, "util", rd.get("util"))
                 peak(r, "util", rd.get("util"), ts)
+                # thời gian nghẽn: trung bình cả ngày tính luôn ban đêm nên luôn thấp, phải đếm số giây kênh bận >= 50%
+                if (rd.get("util") or 0) >= BUSY_UTIL:
+                    r["busy_s"] = round(r.get("busy_s", 0) + (dt or self.poll), 1)
                 stat(r, "noise", rd.get("noise"))
                 stat(r, "clients", rd.get("clients"))
                 stat(r, "power", rd.get("power"))

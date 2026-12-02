@@ -9,7 +9,8 @@ Mỗi đề xuất có id cố định (theo luật + thiết bị) để lưu t
 from datetime import datetime
 
 AP_CLIENT_BUSY = 40     # AP có lúc từ ngần này máy trở lên thì nhắc khu vực đông
-RADIO_UTIL_BUSY = 50    # kênh nghẽn trung bình từ ngần này % trở lên
+RADIO_UTIL_BUSY = 50    # (dữ liệu cũ chưa có busy_s) kênh nghẽn trung bình từ ngần này % trở lên
+RADIO_BUSY_PER_DAY = 3600  # kênh bận trên 50% trung bình từ 1 giờ mỗi ngày trở lên thì đề xuất
 CPU_AVG_BUSY = 50
 TEMP_ROUTER_HOT = 70
 TEMP_DISK_HOT = 55
@@ -113,11 +114,19 @@ def build(rep, fmt):
     # ---------- Wi-Fi ----------
     for d in rep["aps"]:
         a = d["a"]
-        busy = [x for x in d["radios"] if (x["util_avg"] or 0) >= RADIO_UTIL_BUSY][:3]
+        def per_day(x):
+            return x["busy_s"] / x["busy_days"] if x.get("busy_s") is not None and x.get("busy_days") else None
+        busy = [x for x in d["radios"]
+                if (per_day(x) or 0) >= RADIO_BUSY_PER_DAY
+                or (per_day(x) is None and (x["util_avg"] or 0) >= RADIO_UTIL_BUSY)][:3]
         if busy:
             parts = []
             for x in busy:
-                p = f"kênh {x['band'] or ''} của {x['ap']} nghẽn trung bình {fmt['pct'](x['util_avg'], 0)}"
+                pd = per_day(x)
+                if pd is not None:
+                    p = f"kênh {x['band'] or ''} của {x['ap']} nghẽn trên 50% khoảng {fmt['dur'](pd)} mỗi ngày"
+                else:
+                    p = f"kênh {x['band'] or ''} của {x['ap']} nghẽn trung bình {fmt['pct'](x['util_avg'], 0)}"
                 if x.get("pk"):
                     p += f", có lúc {fmt['pct'](x['pk'][0], 0)} ({fmt['when'](x['pk'][1], tz)})"
                 parts.append(p)
