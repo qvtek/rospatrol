@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.11"
+VERSION = "0.4.12"
 
 CFG = dict(os.environ)
 
@@ -65,7 +65,20 @@ if not os.path.exists(DB_PATH) and os.path.exists(_old_db):  # bản cài từ t
 store = Store(DB_PATH, box)
 notifier = Notifier(CFG)
 monitor = Monitor(store, notifier, CFG)
-digest = DigestScheduler(store, monitor, notifier, POLL_INTERVAL, DIGEST_TIME, TZ_NAME)
+PUBLIC_URL = (env("PUBLIC_URL") or "").rstrip("/")  # địa chỉ web của RosPatrol, để gắn link vào tin nhắn
+_origin_cache = {"v": None}
+
+
+def public_url():
+    """Địa chỉ web để gắn link: ROSPATROL_PUBLIC_URL, không có thì lấy địa chỉ admin mở RosPatrol gần nhất."""
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    if _origin_cache["v"] is None:
+        _origin_cache["v"] = store.meta("public_url") or ""
+    return _origin_cache["v"]
+
+
+digest = DigestScheduler(store, monitor, notifier, POLL_INTERVAL, DIGEST_TIME, TZ_NAME, base_url=public_url)
 # tổng hợp theo ngày, giữ lâu hơn mẫu chi tiết, để làm báo cáo tháng
 DAILY_RETENTION_DAYS = int(CFG.get("DAILY_RETENTION_DAYS", 1100))
 roller = rollup.Roller(store, local_tz(TZ_NAME), POLL_INTERVAL, DAILY_RETENTION_DAYS)
@@ -577,6 +590,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "cần đăng nhập"})
             if who != "admin":
                 return self.viewer_api(who, method, p, q)
+            self._remember_origin()
             return self.api(method, p, q)
         except ValueError as e:
             return self._send(400, {"error": str(e)})
@@ -641,6 +655,23 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True}, headers={
             "Set-Cookie": f"rospatrol={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{secure}"})
 
+    def _remember_origin(self):
+        """Ghi lại địa chỉ admin dùng để mở RosPatrol (vd. https://ros.qvtek.top) cho link trong tin nhắc báo cáo."""
+        if PUBLIC_URL:
+            return
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        if not host or not re.match(r"^[A-Za-z0-9.\-]+(:\d+)?$", host):
+            return
+        name = host.rsplit(":", 1)[0]
+        # mở bằng IP / localhost trong LAN thì chỉ dùng khi chưa biết tên miền nào
+        if (name == "localhost" or re.match(r"^\d+\.\d+\.\d+\.\d+$", name)) and public_url():
+            return
+        proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip()
+        url = f"{proto}://{host}"
+        if url != public_url():
+            _origin_cache["v"] = url
+            store.set_meta("public_url", url)
+
     # ---------- tài khoản chỉ xem (khách) ----------
     def viewer_api(self, v, method, p, q):
         if method != "GET":
@@ -655,6 +686,7 @@ class Handler(BaseHTTPRequestHandler):
                 "vol_alert": monitor.vol_alert, "retention_days": RETENTION_DAYS, "now": time.time(),
                 "ap_util_alert": monitor.ap_util_alert, "ap_client_alert": monitor.ap_client_alert,
                 "role": "viewer", "username": v["username"], "customer": cust["name"] if cust else "",
+                "customer_id": cid,
                 "tech": tech_info()})
         own_r = {r["id"]: r for r in store.routers() if r.get("customer_id") == cid}
         own_n = {n["id"]: n for n in store.nas_list() if n.get("customer_id") == cid}
@@ -772,6 +804,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, partlog.query(kind, int(g("id")) if g("id") else None, g("from"), g("to"),
                                                  g("part")))
 
+        if p == "/api/report/notice" and method == "POST":
+            if not notifier.channels:
+                raise ValueError("Chưa cấu hình Telegram hay Gotify")
+            month = digest.send_report_notice(wait=True)
+            return self._send(200, {"ok": True, "month": month, "base": public_url()})
         if p == "/api/digest" and method in ("GET", "POST"):
             title, body = build_digest(store, monitor, POLL_INTERVAL, digest.tz)
             sent = None

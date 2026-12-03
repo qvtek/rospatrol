@@ -1,5 +1,10 @@
 # Lịch sử phiên bản
 
+## 0.4.12 (03/12/2026)
+
+- Tin nhắc báo cáo tháng: ngày 1 hằng tháng, sau bản tin sáng, gửi qua Telegram/Gotify của admin (không gửi nhóm khách) link báo cáo tháng trước của từng khách có thiết bị. RosPatrol tắt sáng ngày 1 thì gửi bù tới ngày 3, mỗi tháng 1 lần. Link lấy theo địa chỉ admin hay mở RosPatrol (ưu tiên tên miền), hoặc đặt `ROSPATROL_PUBLIC_URL`. Tab Cài đặt có nút **Gửi thử tin báo cáo tháng**.
+- Tài khoản chỉ xem: có nút **Báo cáo tháng** (tháng trước) dưới khung liên hệ; khách chỉ xem và in, không sửa Đề xuất.
+
 ## 0.4.11 (03/12/2026)
 
 - Báo cáo tháng, độ nghẽn kênh Wi-Fi: đếm thêm thời gian kênh bận trên 50% (`busy_s` trong `radio:`, có từ 03/12). Trước đây lấy trung bình cả ngày, tính luôn ban đêm nên kênh nào cũng chỉ 7–18% dù giờ làm lên 80%, luật đề xuất không bao giờ báo. Bảng "Radio nghẽn nhất" đổi cột "Nghẽn TB" thành "Nghẽn trên 50%" (vd. "2 giờ 10 phút/ngày"), xếp theo cột này. Đề xuất đổi kênh khi kênh nghẽn trung bình từ 1 giờ mỗi ngày.

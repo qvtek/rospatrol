@@ -124,12 +124,50 @@ def build_digest(store, monitor, poll_interval, tz):
     return f"📋 Bản tin sáng {day}", "\n".join(lines)
 
 
+def prev_month(now):
+    first = now.replace(day=1)
+    return (first - timedelta(days=1)).strftime("%Y-%m")
+
+
+def build_report_notice(store, month, base):
+    """Tin nhắc đầu tháng: link báo cáo tháng trước của từng khách có thiết bị."""
+    used = {r["customer_id"] for r in store.routers()} | {n["customer_id"] for n in store.nas_list()}
+    custs = [c for c in store.customers() if c["id"] in used]
+    y, m = month.split("-")
+    title = f"📄 Báo cáo tháng {int(m)}/{y} đã sẵn"
+    if not custs:
+        return title, "Chưa có khách nào có thiết bị."
+    base = (base or "").rstrip("/")
+    lines = [f"• {c['name']}: {base}/report?customer={c['id']}&month={month}" for c in custs]
+    tail = "" if base else ("\n\n(Chưa biết địa chỉ web của RosPatrol: mở RosPatrol một lần bằng tên miền "
+                            "hoặc đặt ROSPATROL_PUBLIC_URL để link bấm được.)")
+    return title, "Coi lại phần Đề xuất rồi In → Lưu PDF gửi khách.\n" + "\n".join(lines) + tail
+
+
 class DigestScheduler:
-    def __init__(self, store, monitor, notifier, poll_interval, at="08:00", tz_name="Asia/Ho_Chi_Minh"):
+    def __init__(self, store, monitor, notifier, poll_interval, at="08:00", tz_name="Asia/Ho_Chi_Minh",
+                 base_url=None):
         self.store, self.monitor, self.notifier = store, monitor, notifier
         self.poll_interval = poll_interval
         self.at = (at or "").strip()
         self.tz = local_tz(tz_name)
+        self.base_url = base_url or (lambda: "")
+
+    def send_report_notice(self, month=None, wait=False):
+        month = month or prev_month(datetime.now(self.tz))
+        title, body = build_report_notice(self.store, month, self.base_url())
+        self.notifier.send(title, body, 4, wait=wait)
+        return month
+
+    def _report_notice(self, now):
+        """Ngày 1 (trễ nhất ngày 3 nếu app tắt), sau giờ bản tin sáng: nhắc báo cáo tháng trước, mỗi tháng 1 lần."""
+        if now.day > 3 or now.strftime("%H:%M") < self.at or not self.notifier.channels:
+            return
+        month = prev_month(now)
+        if self.store.meta("report_notice_sent") == month:
+            return
+        self.send_report_notice(month)
+        self.store.set_meta("report_notice_sent", month)
 
     def start(self):
         if self.at:
@@ -148,6 +186,7 @@ class DigestScheduler:
                         title, body = build_digest(self.store, self.monitor, self.poll_interval, self.tz)
                         self.notifier.send(title, body, 4)
                     self.store.set_meta("digest_sent", today)
+                self._report_notice(now)
             except Exception as e:  # noqa: BLE001
                 print(f"[digest] {e}", flush=True)
             time.sleep(30)

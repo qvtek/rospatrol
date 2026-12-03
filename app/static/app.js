@@ -1463,9 +1463,17 @@ function techBannerHTML(t, customer) {
     ${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ""}
   </div>`;
 }
+// khách tự mở báo cáo tháng của mình (mặc định tháng trước, trong trang có ô chọn tháng)
+function viewerReportBar() {
+  if (!S.info.customer_id) return "";
+  const d = new Date();
+  d.setDate(0);
+  const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return `<div class="tb-report"><a class="btn small" href="/report?customer=${S.info.customer_id}&month=${m}" target="_blank" rel="noopener">Báo cáo tháng ${d.getMonth() + 1}/${d.getFullYear()}</a></div>`;
+}
 function renderTechBanner() {
   const box = $("#techBanner");
-  box.innerHTML = isViewer() ? techBannerHTML(S.info.tech, S.info.customer) : "";
+  box.innerHTML = isViewer() ? techBannerHTML(S.info.tech, S.info.customer) + viewerReportBar() : "";
   box.classList.toggle("hidden", !box.innerHTML);
 }
 
@@ -1779,6 +1787,11 @@ $("#digestSend").onclick = (e) => settingsAction(e.target, async () => {
   $("#digestBox").textContent = r.title + "\n\n" + r.body;
   $("#digestBox").classList.remove("hidden");
   $("#notifyResult").textContent = "Đã gửi: " + Object.entries(r.sent || {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
+});
+$("#reportNotice").onclick = (e) => settingsAction(e.target, async () => {
+  const r = await api("POST", "/api/report/notice");
+  $("#notifyResult").textContent = `Đã gửi tin báo cáo tháng ${r.month.split("-").reverse().join("/")}` +
+    (r.base ? "" : " (chưa biết địa chỉ web nên link chưa bấm được)");
 });
 $("#logoutBtn").onclick = async () => { await api("POST", "/api/logout"); location.reload(); };
 
