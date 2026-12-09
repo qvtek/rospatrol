@@ -6,6 +6,8 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 
 *English summary at the bottom.*
 
+![Trang Tổng quan](docs/img/tong-quan.png)
+
 ## Mục lục
 
 - [Tính năng](#tính-năng)
@@ -31,6 +33,11 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 - **NAS qua SNMP v2c:** CPU, RAM, nhiệt độ, volume, băng thông. Synology đọc thêm từng ổ (sức khoẻ, bad sector, nhiệt độ, tuổi thọ SSD), RAID, quạt, nguồn, bản DSM mới.
 - **AP Wi-Fi qua SNMP v2c:** Aruba Instant chỉ cần VC IP là đọc được cả cụm: từng AP, từng radio (kênh, công suất, độ nghẽn, nhiễu), SSID, danh sách client. Ruijie đọc CPU, RAM, băng thông. Hãng khác đọc phần chung, có nút xuất dữ liệu SNMP để thêm hãng mới.
 - **Router ở xa** đi được 3 đường: API-SSL (một đoạn lệnh dán vào router khách), WireGuard về router trung tâm, hoặc router tự gửi số liệu về qua HTTPS.
+
+<p>
+  <img src="docs/img/chi-tiet-router.png" alt="Chi tiết router" width="49%">
+  <img src="docs/img/cum-aruba.png" alt="Cụm Aruba Instant" width="49%">
+</p>
 
 **Cảnh báo**
 
@@ -229,6 +236,11 @@ Chỉ có một tin thì gửi như bình thường, trễ khoảng một phút.
 
 Tab **Khách hàng** → **Báo cáo tháng** ở thẻ khách. Trang mở trong tab mới, chọn tháng ở thanh trên cùng, bấm **In / Lưu PDF** rồi chọn Lưu dưới dạng PDF trong Chrome. Nên dùng Chrome hoặc Edge trên máy tính để in.
 
+<p>
+  <img src="docs/img/bao-cao.png" alt="Báo cáo tháng, trang đầu" width="49%">
+  <img src="docs/img/bao-cao-de-xuat.png" alt="Báo cáo tháng, công việc và đề xuất" width="49%">
+</p>
+
 Nội dung:
 
 - Đầu thư công ty, khách, địa chỉ, kỳ báo cáo, số thiết bị, một câu tóm tắt và 4 ô: online, số lần rớt, tổng thời gian mất, dung lượng Internet.
@@ -254,7 +266,11 @@ Tab **Khách hàng** → **Tài khoản xem** → nhập tên đăng nhập → 
 
 Khách đăng nhập chỉ thấy thiết bị của mình, lịch sử, nhật ký và nút **Báo cáo tháng**. Khách không sửa được gì, không thấy IP quản trị, user API, ghi chú nội bộ, không sửa được phần Đề xuất. Quản trị đăng nhập thì để trống ô tên đăng nhập (hoặc gõ `admin`).
 
+<img src="docs/img/dien-thoai.png" alt="RosPatrol trên điện thoại" width="280" align="right">
+
 **Cài lên điện thoại:** mở RosPatrol bằng Chrome trên Android → **Cài app** (hoặc menu ⋮ → **Thêm vào màn hình chính**). iPhone: Safari → Chia sẻ → **Thêm vào MH chính**. Cần mở qua HTTPS.
+
+<br clear="right">
 
 ## Biến môi trường
 
