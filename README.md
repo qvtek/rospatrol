@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="app/static/icons/logo-dark.svg">
+    <img src="app/static/icons/logo.svg" alt="Logo RosPatrol" width="96">
+  </picture>
+</p>
+
 # RosPatrol
 
 Web tự host để theo dõi router MikroTik, NAS và AP Wi-Fi của nhiều khách cùng lúc, cuối tháng xuất báo cáo gửi khách. Viết cho người làm lắp đặt, bảo trì mạng cho nhiều chỗ: một trang thấy hết router của khách nào đang rớt, cảnh báo đẩy về Telegram hoặc Gotify, khách có tài khoản xem riêng.

@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.14 (11/12/2026)
+
+- Logo mới "Quỹ đạo tuần tra": 3 trạm gác chạy vòng quanh thiết bị ở giữa, trạm xanh là chỗ đang kiểm tra. Thay chữ R nền đỏ ở đầu trang, trang đăng nhập, favicon (tự đổi màu theo chế độ sáng/tối, có thêm `favicon.ico`), icon cài app trên điện thoại (thường, maskable, apple-touch) và đầu README. File logo nằm ở `app/static/icons/logo.svg` (nền sáng) và `logo-dark.svg` (nền tối).
+
 ## 0.4.13 (11/12/2026)
 
 - Báo cáo tháng so với tháng trước, thêm cho NAS và từng cổng:
