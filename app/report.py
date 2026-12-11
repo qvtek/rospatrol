@@ -217,7 +217,8 @@ def iface_month(day_parts):
         for k in ("type", "comment"):
             if d.get(k):
                 meta[k] = d[k]
-    return {"n": n, "up_pct": up * 100 / n if n else None, "link_downs": ld, "rx_bytes": rxb, "tx_bytes": txb,
+    return {"n": n, "days": len(day_parts), "up_pct": up * 100 / n if n else None, "link_downs": ld,
+            "rx_bytes": rxb, "tx_bytes": txb,
             "rx_max": rx[2] if rx else None, "tx_max": tx[2] if tx else None, **meta}
 
 
@@ -348,6 +349,16 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     def parts(kind, did):
         return parts_by(partlog.query(kind, did, f0, f1))
 
+    def prev_ifs(kind, did):
+        """Tổng dữ liệu từng cổng tháng trước: {tên cổng: byte nhận + gửi}."""
+        out = {}
+        for name, dp in parts_by(partlog.query(kind, did, p0, p1)).items():
+            if name.startswith("if:"):
+                m = iface_month(dp)
+                # tính theo trung bình mỗi ngày, để tháng đang chạy dở vẫn so được với tháng trước đủ ngày
+                out[name[3:]] = (m["rx_bytes"] + m["tx_bytes"]) / max(1, m["days"])
+        return out
+
     rep = {"cust": cust, "month": month, "d0": d0, "d1": d1, "d1x": d1x, "days": days, "tech": tech, "tz": tz,
            "company": company or {},
            "routers": [], "nas": [], "aps": [], "partial": d1x < d1, "generated": datetime.now(tz)}
@@ -369,6 +380,10 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                 m["name"] = name[3:]
                 ifs.append(m)
         ifs.sort(key=lambda x: -(x["rx_bytes"] + x["tx_bytes"]))
+        pv = prev_ifs("router", r["id"])
+        for i in ifs:
+            i["prev_bytes"] = pv.get(i["name"]) if pv else None
+            i["has_prev"] = bool(pv)
         # WAN: mọi cổng PPPoE có dùng (router 2 WAN cộng cả 2), không có PPPoE thì lấy số của bảng daily
         wan_ifs = [i for i in ifs if str(i.get("type", "")).startswith("pppoe") and (i["up_pct"] or 0) > 0]
         hours = pp.get("_hours", [])
@@ -434,7 +449,14 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                 per_day = grow / ndays if grow and len(dp) > 1 else None
                 full_in = (total - used[1]) / per_day if per_day and per_day > 0 and total else None
                 vols.append({"name": name[4:], "total": total, "used0": used[0], "used1": used[1], "grow": grow,
-                             "full_in": full_in})
+                             "full_in": full_in, "prev_grow": None})
+        # tháng trước volume tăng bao nhiêu, để so với tháng này
+        for name, dp in parts_by(partlog.query("nas", n["id"], p0, p1)).items():
+            if name.startswith("vol:"):
+                u = first_last(dp, "used")
+                for v in vols:
+                    if v["name"] == name[4:] and None not in u:
+                        v["prev_grow"] = u[1] - u[0]
         raids = []
         for name, dp in pp.items():
             if name.startswith("raid:"):
@@ -533,6 +555,10 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                 if (m["up_pct"] or 0) > 0:
                     ifs.append(m)
         ifs.sort(key=lambda x: -(x["rx_bytes"] + x["tx_bytes"]))
+        pv = prev_ifs("nas", a["id"])
+        for i in ifs:
+            i["prev_bytes"] = pv.get(i["name"]) if pv else None
+            i["has_prev"] = bool(pv)
         hours = pp.get("_hours", [])
         prof = hours_profile(hours, "clients")
         uniq = [d.get("unique_clients") for _x, d in state if d.get("unique_clients")]
@@ -618,6 +644,31 @@ def _max(xs):
 
 
 # ---------- HTML ----------
+def traffic_cmp(i):
+    """Cột so với tháng trước của một cổng: '▲ 30%', '▼ 12%', 'như cũ', 'mới cắm'."""
+    if not i.get("has_prev"):
+        return ""
+    cur, prev = (i["rx_bytes"] + i["tx_bytes"]) / max(1, i.get("days") or 1), i.get("prev_bytes")
+    if not prev or prev < 2e6:             # tháng trước gần như không chạy (dưới 2 MB mỗi ngày)
+        return "mới dùng" if cur >= 2e6 else "–"
+    pct = (cur - prev) * 100 / prev
+    if abs(pct) < 5:
+        return "như cũ"
+    return f'{"▲" if pct > 0 else "▼"} {pct_txt(abs(pct))}'
+
+
+def pct_txt(v):
+    return (f"{v:.0f}" if v >= 10 else f"{v:.1f}".replace(".0", "").replace(".", ",")) + "%"
+
+
+def grow_txt(v):
+    if v is None:
+        return "–"
+    if abs(v) < 1e6:
+        return "0"
+    return ("+" if v > 0 else "−") + fmt_bytes(abs(v))
+
+
 def arrow(cur, prev, better_up=True, fmt=None, unit=""):
     if cur is None or prev is None:
         return ""
@@ -984,12 +1035,15 @@ def _router_html(rep, d):
     if ifs:
         out.append('<h3>Từng cổng mạng (cổng có cắm thiết bị)</h3><table><thead><tr><th>Cổng</th><th>Ghi chú</th><th class="r">Lên</th>'
                    '<th class="r">Nhận</th><th class="r">Gửi</th><th class="r">Cao nhất</th>'
+                   + ('<th class="r" title="Tính theo trung bình mỗi ngày">So với tháng trước</th>' if any(i.get("has_prev") for i in ifs) else '') +
                    '<th class="r">Rớt link</th></tr></thead><tbody>')
+        cmp_col = any(i.get("has_prev") for i in ifs)
         for i in ifs:
             out.append(f'<tr><td>{esc(i["name"])}</td><td class="muted">{esc(i.get("comment") or i.get("type") or "")}</td>'
                        f'<td class="r">{fmt_up(i["up_pct"])}</td><td class="r">{fmt_bytes(i["rx_bytes"])}</td>'
                        f'<td class="r">{fmt_bytes(i["tx_bytes"])}</td>'
                        f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td>'
+                       + (f'<td class="r nw">{traffic_cmp(i)}</td>' if cmp_col else '') +
                        f'<td class="r">{i["link_downs"] or ""}</td></tr>')
         out.append("</tbody></table>")
     elif not d["ifs"]:
@@ -1072,12 +1126,15 @@ def _ap_html(rep, d):
                        f'<td class="r">{num(x["c5"], 1)}</td></tr>')
         out.append("</tbody></table>")
     if d["ifs"]:
+        cmp_col = any(i.get("has_prev") for i in d["ifs"])
         out.append('<h3>Từng cổng / radio</h3><table><thead><tr><th>Cổng</th><th class="r">Lên</th><th class="r">Nhận</th>'
-                   '<th class="r">Gửi</th><th class="r">Cao nhất</th></tr></thead><tbody>')
+                   '<th class="r">Gửi</th><th class="r">Cao nhất</th>'
+                   + ('<th class="r" title="Tính theo trung bình mỗi ngày">So với tháng trước</th>' if cmp_col else '') + '</tr></thead><tbody>')
         for i in d["ifs"]:
             out.append(f'<tr><td>{esc(i["name"])}</td><td class="r">{fmt_up(i["up_pct"])}</td>'
                        f'<td class="r">{fmt_bytes(i["rx_bytes"])}</td><td class="r">{fmt_bytes(i["tx_bytes"])}</td>'
-                       f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td></tr>')
+                       f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td>'
+                       + (f'<td class="r nw">{traffic_cmp(i)}</td>' if cmp_col else '') + '</tr>')
         out.append("</tbody></table>")
     if d["bands"]:
         tot = sum(v or 0 for v in d["bands"].values()) or 1
@@ -1100,9 +1157,16 @@ def _nas_html(rep, d):
   <div class="tile"><span>Nhiệt độ cao nhất</span><b>{num(s['temp_max'])}°C</b></div>
   <div class="tile"><span>Dữ liệu qua mạng</span><b>{fmt_bytes(s['rx_bytes'] + s['tx_bytes'])}</b></div>
 </div>""")
+    pv = d.get("prev")
+    if pv:
+        per = lambda x: (x["rx_bytes"] + x["tx_bytes"]) / max(1, x["days"])
+        out.append(f'<div class="cmpline">Online {arrow(s["uptime"], pv["uptime"], True, lambda v: fmt_up(v), "")} · '
+                   f'Dữ liệu qua mạng mỗi ngày {arrow(per(s), per(pv), True, fmt_bytes)}</div>')
     if d["vols"]:
+        vcmp = any(v.get("prev_grow") is not None for v in d["vols"])
         out.append('<h3>Dung lượng</h3><table><thead><tr><th>Volume</th><th class="r">Tổng</th><th class="r">Đã dùng</th>'
-                   '<th class="r">Tăng trong tháng</th><th class="r">Dự báo đầy</th></tr></thead><tbody>')
+                   '<th class="r">Tăng trong tháng</th>' + ('<th class="r">Tháng trước tăng</th>' if vcmp else '') +
+                   '<th class="r">Dự báo đầy</th></tr></thead><tbody>')
         for v in d["vols"]:
             pct = v["used1"] * 100 / v["total"] if v["total"] and v["used1"] is not None else None
             full = "–"
@@ -1110,7 +1174,9 @@ def _nas_html(rep, d):
                 full = "trên 2 năm" if v["full_in"] > 730 else f"khoảng {int(v['full_in'])} ngày nữa"
             out.append(f'<tr><td>{esc(v["name"])}</td><td class="r">{fmt_bytes(v["total"])}</td>'
                        f'<td class="r">{fmt_bytes(v["used1"])} ({fmt_pct(pct, 0)})</td>'
-                       f'<td class="r">{fmt_bytes(v["grow"]) if v["grow"] else "–"}</td><td class="r">{full}</td></tr>')
+                       f'<td class="r">{grow_txt(v["grow"])}</td>'
+                       + (f'<td class="r muted">{grow_txt(v.get("prev_grow"))}</td>' if vcmp else '') +
+                       f'<td class="r">{full}</td></tr>')
         out.append("</tbody></table>")
     if d["disks"]:
         out.append('<h3>Ổ cứng</h3><table><thead><tr><th>Ổ</th><th>Model</th><th class="r">Nhiệt TB</th>'

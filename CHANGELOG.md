@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.4.13 (11/12/2026)
+
+- Báo cáo tháng so với tháng trước, thêm cho NAS và từng cổng:
+  - Bảng cổng router và cổng AP (hãng khác) có cột **So với tháng trước**: dữ liệu qua cổng tăng/giảm bao nhiêu % ("▲ 26%", "▼ 7,8%", "như cũ" khi lệch dưới 5%, "mới dùng" khi tháng trước cổng gần như không chạy). Tính theo trung bình mỗi ngày nên tháng đang chạy dở vẫn so được. Tháng trước chưa có số liệu từng cổng thì không hiện cột này.
+  - NAS: dòng so sánh online và dữ liệu qua mạng mỗi ngày với tháng trước; bảng Dung lượng thêm cột **Tháng trước tăng** cạnh "Tăng trong tháng" (vd. "+120 GB" so với "+80 GB").
+
 ## 0.4.12 (03/12/2026)
 
 - Tin nhắc báo cáo tháng: ngày 1 hằng tháng, sau bản tin sáng, gửi qua Telegram/Gotify của admin (không gửi nhóm khách) link báo cáo tháng trước của từng khách có thiết bị. RosPatrol tắt sáng ngày 1 thì gửi bù tới ngày 3, mỗi tháng 1 lần. Link lấy theo địa chỉ admin hay mở RosPatrol (ưu tiên tên miền), hoặc đặt `ROSPATROL_PUBLIC_URL`. Tab Cài đặt có nút **Gửi thử tin báo cáo tháng**.
