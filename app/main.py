@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.15"
+VERSION = "0.4.16"
 
 CFG = dict(os.environ)
 
@@ -807,8 +807,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/report/notice" and method == "POST":
             if not notifier.channels:
                 raise ValueError("Chưa cấu hình Telegram hay Gotify")
-            month = digest.send_report_notice(wait=True)
-            return self._send(200, {"ok": True, "month": month, "base": public_url()})
+            month, res = digest.send_report_notice(wait=True)
+            return self._send(200, {"ok": True, "month": month, "base": public_url(), "result": res})
         if p == "/api/digest" and method in ("GET", "POST"):
             title, body = build_digest(store, monitor, POLL_INTERVAL, digest.tz)
             sent = None

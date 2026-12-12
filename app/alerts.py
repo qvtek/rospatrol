@@ -53,11 +53,25 @@ class Notifier:
             ch.append("gotify")
         return ch
 
+    RETRY_S = (60, 300, 900)   # gửi lỗi thì thử lại sau 1, 5, 15 phút
+
     def send(self, title, body, priority=5, extra_chats=(), wait=False):
         if wait:
             return self._send(title, body, priority, extra_chats)
-        threading.Thread(target=self._send, args=(title, body, priority, extra_chats), daemon=True).start()
+        threading.Thread(target=self._send_retry, args=(title, body, priority, extra_chats), daemon=True).start()
         return None
+
+    def _send_retry(self, title, body, priority, extra_chats):
+        """Gửi; kênh nào lỗi thì thử lại kênh đó, tối đa 3 lần nữa."""
+        res = self._send(title, body, priority, extra_chats)
+        for delay in self.RETRY_S:
+            failed = {k for k, v in res.items() if v != "ok"}
+            if not failed:
+                return
+            time.sleep(delay)
+            res = {**res, **self._send(title, body, priority, extra_chats, only=failed)}
+        if any(v != "ok" for v in res.values()):
+            print(f"[notify] bỏ tin sau khi thử lại 3 lần: {title}", flush=True)
 
     def telegram(self, chat, text):
         data = urllib.parse.urlencode({"chat_id": chat, "text": text, "parse_mode": "HTML",
@@ -65,19 +79,21 @@ class Notifier:
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.tg_token}/sendMessage", data, UA)
         urllib.request.urlopen(req, timeout=10).read()
 
-    def _send(self, title, body, priority, extra_chats=()):
+    def _send(self, title, body, priority, extra_chats=(), only=None):
         results = {}
         text = f"<b>{_html(title)}</b>\n{_html(body)}"
         if self.tg_token:
             chats = [c for c in [self.tg_chat, *extra_chats] if c]
             for c in dict.fromkeys(chats):
                 key = "telegram" if c == self.tg_chat else f"telegram {c}"
+                if only is not None and key not in only:
+                    continue
                 try:
                     self.telegram(c, text)
                     results[key] = "ok"
                 except Exception as e:  # noqa: BLE001
                     results[key] = f"lỗi: {e}"
-        if self.gotify_url and self.gotify_token:
+        if self.gotify_url and self.gotify_token and (only is None or "gotify" in only):
             try:
                 req = urllib.request.Request(
                     f"{self.gotify_url}/message?token={urllib.parse.quote(self.gotify_token)}",
@@ -90,6 +106,9 @@ class Notifier:
                 results["gotify"] = f"lỗi: HTTP {e.code} {_short(body)}"
             except Exception as e:  # noqa: BLE001
                 results["gotify"] = f"lỗi: {e}"
+        for k, v in results.items():
+            if v != "ok":
+                print(f"[notify] {k} {v} — tin: {title}", flush=True)
         return results
 
 

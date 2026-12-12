@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.4.16 (12/12/2026)
+
+- Sửa lỗi mất tin không ai hay: trước đây gửi Telegram/Gotify lỗi thì bỏ luôn, không ghi log. Giờ mỗi lần lỗi ghi `[notify] gotify lỗi: …` vào log container, và kênh nào lỗi thì thử lại kênh đó sau 1, 5, 15 phút.
+- Bản tin sáng và tin nhắc báo cáo tháng chỉ đánh dấu đã gửi khi gửi được ít nhất một kênh; lỗi hết thì 5 phút sau thử lại (bản tin sáng trong vòng 2 giờ sau giờ hẹn). 12/12 bản tin sáng bị mất vì gửi lỗi lúc 8:00 mà vẫn đánh dấu đã gửi.
+- Khuyên đặt `GOTIFY_URL` gọi thẳng container Gotify trong cùng mạng Docker (vd. `http://gotify:80`) thay cho tên miền công cộng, để mạng ngoài chập hay đổi IP không làm mất tin.
+
 ## 0.4.15 (12/12/2026)
 
 - Nút chính (Đăng nhập, Lưu…), viền ô đang gõ và ô tick đổi từ đỏ sang xanh lá đậm `#13875c` cho khớp logo mới. Chữ trắng trên nút vẫn đủ tương phản (4,5:1). Màu đỏ giờ chỉ còn dùng để báo lỗi, rớt mạng.

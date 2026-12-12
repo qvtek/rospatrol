@@ -124,6 +124,10 @@ def build_digest(store, monitor, poll_interval, tz):
     return f"📋 Bản tin sáng {day}", "\n".join(lines)
 
 
+class _Wait(Exception):
+    """Bản tin chưa gửi được, đợi lượt sau."""
+
+
 def prev_month(now):
     first = now.replace(day=1)
     return (first - timedelta(days=1)).strftime("%Y-%m")
@@ -152,21 +156,26 @@ class DigestScheduler:
         self.at = (at or "").strip()
         self.tz = local_tz(tz_name)
         self.base_url = base_url or (lambda: "")
+        self._digest_fail = 0.0
+        self._notice_fail = 0.0
 
     def send_report_notice(self, month=None, wait=False):
         month = month or prev_month(datetime.now(self.tz))
         title, body = build_report_notice(self.store, month, self.base_url())
-        self.notifier.send(title, body, 4, wait=wait)
-        return month
+        res = self.notifier.send(title, body, 4, wait=wait)
+        return month, res
 
     def _report_notice(self, now):
         """Ngày 1 (trễ nhất ngày 3 nếu app tắt), sau giờ bản tin sáng: nhắc báo cáo tháng trước, mỗi tháng 1 lần."""
         if now.day > 3 or now.strftime("%H:%M") < self.at or not self.notifier.channels:
             return
         month = prev_month(now)
-        if self.store.meta("report_notice_sent") == month:
+        if self.store.meta("report_notice_sent") == month or time.time() - self._notice_fail < 300:
             return
-        self.send_report_notice(month)
+        _m, res = self.send_report_notice(month, wait=True)
+        if res and not any(v == "ok" for v in res.values()):
+            self._notice_fail = time.time()      # lỗi hết kênh: 5 phút sau thử lại
+            return
         self.store.set_meta("report_notice_sent", month)
 
     def start(self):
@@ -183,10 +192,18 @@ class DigestScheduler:
                     hh, mm = map(int, self.at.split(":"))
                     target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
                     if (now - target).total_seconds() < 7200 and self.notifier.channels:
+                        # gửi lỗi hết các kênh thì chưa đánh dấu, 5 phút sau thử lại (trong 2 giờ sau giờ hẹn)
+                        if time.time() - self._digest_fail < 300:
+                            raise _Wait()
                         title, body = build_digest(self.store, self.monitor, self.poll_interval, self.tz)
-                        self.notifier.send(title, body, 4)
+                        res = self.notifier.send(title, body, 4, wait=True) or {}
+                        if res and not any(v == "ok" for v in res.values()):
+                            self._digest_fail = time.time()
+                            raise _Wait()
                     self.store.set_meta("digest_sent", today)
                 self._report_notice(now)
+            except _Wait:
+                pass
             except Exception as e:  # noqa: BLE001
                 print(f"[digest] {e}", flush=True)
             time.sleep(30)
