@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.15 (12/12/2026)
+
+- Nút chính (Đăng nhập, Lưu…), viền ô đang gõ và ô tick đổi từ đỏ sang xanh lá đậm `#13875c` cho khớp logo mới. Chữ trắng trên nút vẫn đủ tương phản (4,5:1). Màu đỏ giờ chỉ còn dùng để báo lỗi, rớt mạng.
+
 ## 0.4.14 (11/12/2026)
 
 - Logo mới "Quỹ đạo tuần tra": 3 trạm gác chạy vòng quanh thiết bị ở giữa, trạm xanh là chỗ đang kiểm tra. Thay chữ R nền đỏ ở đầu trang, trang đăng nhập, favicon (tự đổi màu theo chế độ sáng/tối, có thêm `favicon.ico`), icon cài app trên điện thoại (thường, maskable, apple-touch) và đầu README. File logo nằm ở `app/static/icons/logo.svg` (nền sáng) và `logo-dark.svg` (nền tối).
