@@ -1060,7 +1060,7 @@ function setConn(c) {
   $("#sslHint").classList.toggle("hidden", !ssl);
   $("#pushHint").classList.toggle("hidden", !push || !!S.editing);
   $("#hostLabel").textContent = ssl ? "IP công cộng hoặc DDNS của router khách *" : "Địa chỉ (IP hoặc tên miền) *";
-  $("#routerForm").elements.host.placeholder = ssl ? "vd 113.161.35.237 hoặc xxxx.sn.mynetname.net" : "10.11.12.101";
+  $("#routerForm").elements.host.placeholder = ssl ? "vd 203.0.113.10 hoặc xxxx.sn.mynetname.net" : "10.11.12.101";
   $("#routerForm").elements.host.required = !wg && !push;
   $("#routerForm").elements.wan_iface.placeholder = push ? "vd pppoe-out1; để trống = tự dò (đổi thì phải tạo lại lệnh)" : "để trống = tự dò theo route mặc định";
   $("#mSubmit").textContent = c === "direct" || S.editing ? "Lưu" : "Tạo lệnh";

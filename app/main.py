@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.17"
+VERSION = "0.4.18"
 
 CFG = dict(os.environ)
 
@@ -544,7 +544,21 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(min(n, 1_000_000)) or b"{}")
 
     def _client_ip(self):
-        return self.headers.get("X-Real-IP") or self.client_address[0]
+        """IP người dùng, để khoá khi đăng nhập sai nhiều lần.
+        X-Real-IP / X-Forwarded-For ai cũng tự gửi được, nên chỉ tin khi kết nối tới từ mạng riêng
+        (proxy như Traefik, Nginx nằm trong LAN / mạng Docker). Mở thẳng cổng ra Internet thì dùng IP kết nối thật,
+        kẻ dò mật khẩu không đổi header để lách khoá được nữa."""
+        peer = self.client_address[0]
+        try:
+            ip = ipaddress.ip_address(peer)
+            trusted = ip.is_private or ip.is_loopback
+        except ValueError:
+            trusted = False
+        if trusted:
+            fwd = self.headers.get("X-Real-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return peer
 
     def _authed(self):
         """Trả về 'admin', dict tài khoản xem, hoặc None."""
@@ -1431,6 +1445,13 @@ def _shutdown(signum, frame):  # noqa: ARG001
 
 def main():
     import signal
+    import sys
+    # Không mật khẩu thì ai mở trang cũng là admin (thấy hết router khách, sinh được lệnh dán vào router).
+    # Trước 0.4.18 vẫn chạy được như vậy; giờ bắt buộc đặt, trừ chế độ demo.
+    if not UI_PASSWORD and not DEMO:
+        print("Chưa đặt ROSPATROL_PASSWORD: không có mật khẩu thì ai mở trang cũng có quyền admin. "
+              "Đặt ROSPATROL_PASSWORD trong file .env rồi chạy lại (xem README, phần Cài đặt).", flush=True)
+        sys.exit(1)
     signal.signal(signal.SIGTERM, _shutdown)
     threading.Thread(target=roller.start, daemon=True).start()
     threading.Thread(target=poller, daemon=True).start()

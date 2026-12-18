@@ -39,7 +39,7 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 - **Ping từ router:** router tự ping camera, đầu ghi, switch… và từng đường WAN, không cần script. Đọc luôn Netwatch có sẵn trên router.
 - **NAS qua SNMP v2c:** CPU, RAM, nhiệt độ, volume, băng thông. Synology đọc thêm từng ổ (sức khoẻ, bad sector, nhiệt độ, tuổi thọ SSD), RAID, quạt, nguồn, bản DSM mới.
 - **AP Wi-Fi qua SNMP v2c:** Aruba Instant chỉ cần VC IP là đọc được cả cụm: từng AP, từng radio (kênh, công suất, độ nghẽn, nhiễu), SSID, danh sách client. Ruijie đọc CPU, RAM, băng thông. Hãng khác đọc phần chung, có nút xuất dữ liệu SNMP để thêm hãng mới.
-- **Router ở xa** đi được 3 đường: API-SSL (một đoạn lệnh dán vào router khách), WireGuard về router trung tâm, hoặc router tự gửi số liệu về qua HTTPS.
+- **Router ở xa** đi được 3 đường: API-SSL (một đoạn lệnh dán vào router khách), WireGuard về router trung tâm, hoặc router tự gửi số liệu về qua HTTPS (đang thử nghiệm).
 
 <p>
   <img src="docs/img/chi-tiet-router.png" alt="Chi tiết router" width="49%">
@@ -93,7 +93,7 @@ docker compose up -d
 
 Mở `http://IP-máy-chủ:8080`.
 
-Nên ghi cố định số phiên bản trong `compose.yaml` (vd. `ghcr.io/qvtek/rospatrol:0.4.12`) thay cho `latest`, để biết mình đang chạy bản nào và chỉ lên bản mới khi muốn. Xem các bản ở [CHANGELOG.md](CHANGELOG.md).
+Nên ghi cố định số phiên bản trong `compose.yaml` (vd. `ghcr.io/qvtek/rospatrol:0.4.18`) thay cho `latest`, để biết mình đang chạy bản nào và chỉ lên bản mới khi muốn. Xem các bản ở [CHANGELOG.md](CHANGELOG.md).
 
 Muốn xem thử giao diện với thiết bị giả trước:
 
@@ -159,7 +159,7 @@ Router ở nhà khách, chi nhánh, chỗ khác mạng với máy chạy RosPatr
 |---|---|---|
 | **API-SSL** (nên dùng) | router khách có IP công cộng hoặc DDNS, mở được cổng | dán 1 đoạn lệnh vào router khách |
 | **WireGuard** | router khách sau NAT nhà mạng, không mở cổng được | dán 1 đoạn vào router khách, 1 đoạn vào router trung tâm |
-| **Tự gửi về** | như trên nhưng không muốn dựng VPN | dán 1 đoạn vào router khách, RosPatrol phải mở ra Internet |
+| **Tự gửi về** (thử nghiệm) | như trên nhưng không muốn dựng VPN | dán 1 đoạn vào router khách, RosPatrol phải mở ra Internet |
 
 ### API-SSL
 
@@ -181,9 +181,9 @@ Router khách tự quay về một **router trung tâm** (MikroTik có WireGuard
 
 Khoá riêng của router chỉ hiện một lần, app không lưu. Lỡ mất thì mở router → **Lệnh WireGuard** tạo khoá mới rồi dán lại cả 2 đoạn. Router trung tâm không được masquerade gói đi vào đường hầm, vì router khách phải thấy đúng IP máy RosPatrol thì user API mới cho đăng nhập.
 
-### Tự gửi về
+### Tự gửi về (thử nghiệm)
 
-Router chạy một script theo lịch, đọc số liệu rồi gửi về RosPatrol qua HTTPS. RosPatrol phải mở ra Internet sau reverse proxy có HTTPS.
+Cách này **đang thử nghiệm**, chưa chạy với router khách thật nào; nên ưu tiên API-SSL hoặc WireGuard. Router chạy một script theo lịch, đọc số liệu rồi gửi về RosPatrol qua HTTPS. RosPatrol phải mở ra Internet sau reverse proxy có HTTPS.
 
 1. Tab **Cài đặt** → **Router tự gửi số liệu về**: điền địa chỉ RosPatrol nhìn từ Internet (vd. `https://ros.example.com`).
 2. **+ Thêm thiết bị → Router MikroTik** → **Ở xa: tự gửi về**, nhập tên, khách, cổng WAN (để trống thì script tự dò) → **Tạo lệnh**.
@@ -283,7 +283,7 @@ Khách đăng nhập chỉ thấy thiết bị của mình, lịch sử, nhật 
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `ROSPATROL_PASSWORD` | trống | mật khẩu vào web; trống thì không hỏi (chỉ nên dùng trong LAN) |
+| `ROSPATROL_PASSWORD` | | **bắt buộc**: mật khẩu vào web. Không đặt thì RosPatrol không chạy (trừ chế độ demo) |
 | `ROUTER_USER` / `ROUTER_PASS` | | user API dùng chung cho router nhập tay |
 | `POLL_INTERVAL` | 30 | giây giữa 2 lần đọc |
 | `DOWN_AFTER` | 2 | số lần đọc lỗi liên tiếp mới báo mất kết nối |
@@ -353,7 +353,7 @@ Xong nhấn Ctrl+F5 trên trình duyệt. Bản đang chạy hiện ở tab Cài
 **Bảo mật:**
 
 - User trên router chỉ có quyền `api,read,test`, lộ mật khẩu cũng không sửa được cấu hình router.
-- Đặt `ROSPATROL_PASSWORD`, và để RosPatrol sau reverse proxy có HTTPS nếu mở ra ngoài LAN. Sai mật khẩu 5 lần thì khoá đăng nhập 5 phút.
+- `ROSPATROL_PASSWORD` là bắt buộc. Mở ra ngoài LAN thì để RosPatrol sau reverse proxy có HTTPS. Sai mật khẩu 5 lần thì khoá đăng nhập 5 phút theo IP. IP lấy từ header `X-Real-IP` / `X-Forwarded-For` chỉ khi kết nối tới từ mạng riêng (proxy trong LAN hay mạng Docker); kết nối từ Internet thì dùng IP thật, không tin header.
 - Không mở đăng ký tài khoản công khai. Ai muốn dùng thì tự chạy container của mình.
 
 ## Giấy phép
@@ -366,7 +366,7 @@ Xong nhấn Ctrl+F5 trên trình duyệt. Bản đang chạy hiện ở tab Cài
 
 RosPatrol is a self-hosted web app for installers who look after the networks of many customers. It monitors MikroTik RouterOS devices through the RouterOS API (a read-only user, no agent or script on the routers), NAS boxes and Wi-Fi access points over SNMP v2c, groups everything by customer, and produces a monthly report per customer.
 
-- Routers: resources, WAN traffic and public IP, interfaces, DHCP and Wi-Fi clients, firmware, pings to devices and to each WAN line run by the router itself, Netwatch. Remote routers via API-SSL (one script pasted on the customer router), WireGuard back to a hub router, or push over HTTPS.
+- Routers: resources, WAN traffic and public IP, interfaces, DHCP and Wi-Fi clients, firmware, pings to devices and to each WAN line run by the router itself, Netwatch. Remote routers via API-SSL (one script pasted on the customer router), WireGuard back to a hub router, or push over HTTPS (experimental).
 - NAS: CPU, RAM, temperature, volumes, traffic; Synology disks, RAID, fans, power and DSM updates in detail.
 - Wi-Fi: Aruba Instant clusters in full (per-AP radios, channel utilisation and busy time, SSIDs, clients); Ruijie and other vendors via standard MIBs, with an SNMP dump button to add new vendors.
 - Alerts to Telegram and/or Gotify: down/up with outage length, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware, failing disk, degraded RAID, volume almost full, AP down in a cluster, busy channel. Alerts from one customer within a minute are grouped into one message (power cuts), alert state survives restarts, maintenance windows, daily digest.
@@ -375,4 +375,4 @@ RosPatrol is a self-hosted web app for installers who look after the networks of
 
 Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI and the report are in Vietnamese.
 
-Quick start: `docker run --rm -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest`
+A password (`ROSPATROL_PASSWORD`) is required except in demo mode. Quick start: `docker run --rm -p 8080:8080 -e ROSPATROL_DEMO=1 ghcr.io/qvtek/rospatrol:latest`

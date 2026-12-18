@@ -1,5 +1,14 @@
 # Lịch sử phiên bản
 
+## 0.4.18 (18/12/2026)
+
+Dọn lại trước khi chia sẻ repo cho người khác dùng.
+
+- **Bắt buộc đặt mật khẩu.** Trước đây để trống `ROSPATROL_PASSWORD` thì không hỏi đăng nhập, ai mở trang cũng là admin: thấy hết router khách, sinh được lệnh dán vào router. Ai lỡ mở cổng ra Internet là lộ. Giờ không có mật khẩu thì RosPatrol không chạy, log ghi rõ lý do; `compose.yaml` mẫu cũng báo lỗi ngay khi `.env` thiếu mật khẩu. Chế độ demo vẫn chạy không cần mật khẩu. Bản cài đang chạy mà chưa đặt mật khẩu thì phải đặt trước khi lên bản này.
+- **Khoá đăng nhập sai không còn lách được bằng header.** Sai 5 lần thì khoá 5 phút theo IP, nhưng IP lấy từ `X-Real-IP` mà header này ai cũng tự gửi được: mở thẳng cổng ra Internet thì kẻ dò mật khẩu đổi header mỗi lần là không bao giờ bị khoá. Giờ chỉ tin `X-Real-IP` / `X-Forwarded-For` khi kết nối tới từ mạng riêng (Traefik, Nginx trong LAN hay mạng Docker), còn lại dùng IP kết nối thật. Chạy sau proxy như cũ thì không phải cấu hình gì thêm.
+- Ô gợi ý khi thêm router API-SSL và IP nội bộ của AP đổi sang địa chỉ ví dụ (`203.0.113.10`, `192.168.1.20`).
+- README: cách router tự gửi số liệu về ghi rõ là đang thử nghiệm, nên ưu tiên API-SSL hoặc WireGuard; bảng biến môi trường và phần bảo mật ghi mật khẩu là bắt buộc; ảnh chụp đổi sang giao diện mới (logo, nút xanh).
+
 ## 0.4.17 (18/12/2026)
 
 - `/healthz` giờ báo lỗi cả khi web vẫn mở được nhưng RosPatrol đã ngừng đọc thiết bị. Trước đây nó luôn trả "ok" miễn web còn chạy, nên vòng đọc chết hay treo thì Uptime Kuma vẫn xanh mà không còn cảnh báo nào được gửi. Giờ quá 3 chu kỳ đọc (ít nhất 90 giây) mà vòng đọc không chạy xong, hoặc không thiết bị nào đọc xong, thì trả `503` kèm lý do (vd. "không thiết bị nào đọc xong đã 140 giây"). Lúc bình thường có thêm `loop_s` và `poll_s`: số giây từ lần chạy xong gần nhất. Docker cũng theo đó đánh dấu container `unhealthy`.
