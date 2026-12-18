@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.16"
+VERSION = "0.4.17"
 
 CFG = dict(os.environ)
 
@@ -112,6 +112,22 @@ _poll_locks = {}
 
 _push_last = {}  # router id -> lúc nhận gói cuối
 _started = time.time()
+# Nhịp sống cho /healthz: "loop" = vòng chia việc chạy xong lần cuối, "done" = có thiết bị đọc xong lần cuối.
+# Trước 0.4.17 /healthz chỉ cho biết web còn chạy; vòng đọc chết hay treo thì vẫn báo ổn mà không ai nhận cảnh báo.
+_beat = {"loop": _started, "done": _started}
+STALE_S = max(90, POLL_INTERVAL * 3)
+
+
+def health():
+    """(ok, chi tiết). Quá STALE_S giây không có vòng đọc nào chạy xong / không thiết bị nào đọc xong thì báo lỗi."""
+    now = time.time()
+    loop_s, done_s = round(now - _beat["loop"]), round(now - _beat["done"])
+    info = {"version": VERSION, "loop_s": loop_s, "poll_s": done_s}
+    if loop_s > STALE_S:
+        return False, {**info, "error": f"vòng đọc thiết bị không chạy đã {loop_s} giây"}
+    if done_s > STALE_S:
+        return False, {**info, "error": f"không thiết bị nào đọc xong đã {done_s} giây"}
+    return True, info
 
 
 def check_push(router):
@@ -122,6 +138,7 @@ def check_push(router):
                "error": f"không nhận được số liệu router gửi về ({int(time.time() - last)} giây)"}
         store.add_sample(router["id"], res)
         monitor.process(router, res)
+    _beat["done"] = time.time()
 
 
 def poll_one(router):
@@ -146,6 +163,7 @@ def poll_one(router):
     except Exception as e:  # noqa: BLE001
         print(f"[poll] {router['name']}: {e!r}", flush=True)
     finally:
+        _beat["done"] = time.time()
         lock.release()
 
 
@@ -175,6 +193,7 @@ def poll_nas_one(nas):
     except Exception as e:  # noqa: BLE001
         print(f"[poll] {nas.get('kind') or 'nas'} {nas['name']}: {e!r}", flush=True)
     finally:
+        _beat["done"] = time.time()
         lock.release()
 
 
@@ -182,20 +201,30 @@ def poller():
     last_cleanup = 0
     while True:
         start = time.time()
-        for r in store.routers(only_enabled=True):
-            if r.get("conn_type") == "push":
-                check_push(r)
-            else:
-                pool.submit(poll_one, r)
-        for n in store.nas_list(only_enabled=True):
-            pool.submit(poll_nas_one, n)
-        if start - last_cleanup > 3600:
-            store.cleanup(RETENTION_DAYS)
-            partlog.cleanup(DAILY_RETENTION_DAYS)
-            last_cleanup = start
-        roller.tick(start)
-        partlog.flush()
-        monitor.save()
+        # Lỗi ở một vòng (DB bận, ổ đầy…) chỉ ghi log rồi chạy vòng sau. Trước đây lỗi ở đây làm luồng đọc chết hẳn,
+        # web vẫn mở được nhưng không còn đọc thiết bị, không còn cảnh báo.
+        try:
+            routers = store.routers(only_enabled=True)
+            nas_list = store.nas_list(only_enabled=True)
+            for r in routers:
+                if r.get("conn_type") == "push":
+                    check_push(r)
+                else:
+                    pool.submit(poll_one, r)
+            for n in nas_list:
+                pool.submit(poll_nas_one, n)
+            if not routers and not nas_list:
+                _beat["done"] = start  # chưa có thiết bị nào thì không có gì để đọc, không tính là treo
+            if start - last_cleanup > 3600:
+                store.cleanup(RETENTION_DAYS)
+                partlog.cleanup(DAILY_RETENTION_DAYS)
+                last_cleanup = start
+            roller.tick(start)
+            partlog.flush()
+            monitor.save()
+            _beat["loop"] = time.time()
+        except Exception as e:  # noqa: BLE001
+            print(f"[poller] {e!r}", flush=True)
         time.sleep(max(1, POLL_INTERVAL - (time.time() - start)))
 
 
@@ -562,7 +591,8 @@ class Handler(BaseHTTPRequestHandler):
         p, q = url.path, parse_qs(url.query)
         try:
             if p == "/healthz":
-                return self._send(200, {"ok": True, "version": VERSION})
+                ok, info = health()
+                return self._send(200 if ok else 503, {"ok": ok, **info})
             if method == "GET" and (p == "/" or p.startswith("/static/")):
                 return self._static("index.html" if p == "/" else p[len("/static/"):])
             if method == "GET" and p == "/sw.js":

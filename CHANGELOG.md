@@ -1,5 +1,11 @@
 # Lịch sử phiên bản
 
+## 0.4.17 (18/12/2026)
+
+- `/healthz` giờ báo lỗi cả khi web vẫn mở được nhưng RosPatrol đã ngừng đọc thiết bị. Trước đây nó luôn trả "ok" miễn web còn chạy, nên vòng đọc chết hay treo thì Uptime Kuma vẫn xanh mà không còn cảnh báo nào được gửi. Giờ quá 3 chu kỳ đọc (ít nhất 90 giây) mà vòng đọc không chạy xong, hoặc không thiết bị nào đọc xong, thì trả `503` kèm lý do (vd. "không thiết bị nào đọc xong đã 140 giây"). Lúc bình thường có thêm `loop_s` và `poll_s`: số giây từ lần chạy xong gần nhất. Docker cũng theo đó đánh dấu container `unhealthy`.
+- Sửa: lỗi trong vòng chia việc đọc (DB bận, ổ đầy…) làm luồng đọc chết hẳn mà không ghi gì vào log. Giờ ghi `[poller] …` rồi chạy tiếp vòng sau.
+- README: thêm cách cho Uptime Kuma theo dõi `/healthz`.
+
 ## 0.4.16 (12/12/2026)
 
 - Sửa lỗi mất tin không ai hay: trước đây gửi Telegram/Gotify lỗi thì bỏ luôn, không ghi log. Giờ mỗi lần lỗi ghi `[notify] gotify lỗi: …` vào log container, và kênh nào lỗi thì thử lại kênh đó sau 1, 5, 15 phút.

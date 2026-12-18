@@ -346,6 +346,8 @@ docker compose pull && docker compose up -d
 
 Xong nhấn Ctrl+F5 trên trình duyệt. Bản đang chạy hiện ở tab Cài đặt hoặc `/healthz`. Trước khi tắt, RosPatrol ghi lại số liệu đang dở và trạng thái cảnh báo, nên cập nhật giữa chừng không mất tin có lại.
 
+**Theo dõi chính RosPatrol:** RosPatrol chết thì không còn ai gửi cảnh báo, nên cần một công cụ khác (Uptime Kuma, Healthchecks…) gọi `/healthz` mỗi phút, tốt nhất chạy ở máy khác. Bình thường `/healthz` trả `200`. Quá 3 chu kỳ đọc (ít nhất 90 giây) mà vòng đọc không chạy, hoặc không thiết bị nào đọc xong, thì trả `503` kèm lý do, vd. `{"ok": false, "error": "không thiết bị nào đọc xong đã 140 giây", ...}`. Docker cũng dựa vào đó để đánh dấu container `unhealthy`. Với Uptime Kuma: chọn kiểu HTTP(s), địa chỉ `http://<máy chạy RosPatrol>:<cổng>/healthz`, không cần đăng nhập.
+
 **Sao lưu:** dữ liệu nằm trong thư mục `/data` của container, gồm `rospatrol.db` và `secret.key`. Sao lưu cả hai. Mật khẩu router mã hoá bằng `secret.key`, mất file này thì phải nhập lại mật khẩu từng router.
 
 **Bảo mật:**
