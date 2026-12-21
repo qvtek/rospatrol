@@ -84,6 +84,16 @@ CREATE TABLE IF NOT EXISTS worklog (
     created REAL
 );
 CREATE INDEX IF NOT EXISTS idx_worklog ON worklog(customer_id, day);
+CREATE TABLE IF NOT EXISTS techs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    pw_hash TEXT NOT NULL,
+    name TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    enabled INTEGER DEFAULT 1,
+    created REAL,
+    last_login REAL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS viewers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -111,6 +121,7 @@ MIGRATIONS = [
     ("nas_samples", "aps_up", "INTEGER"),
     ("samples", "dhcp", "INTEGER"),
     ("samples", "wifi", "INTEGER"),
+    ("worklog", "author", "TEXT DEFAULT ''"),
 ]
 
 ROUTER_FIELDS = ["name", "host", "port", "use_ssl", "username", "password", "wan_iface",
@@ -221,8 +232,9 @@ class Store:
         r = self._q("SELECT * FROM worklog WHERE id=?", (wid,)).fetchone()
         return dict(r) if r else None
 
-    def add_worklog(self, cid, day, text):
-        return self._insert("worklog", ("customer_id", "day", "text"), {"customer_id": cid, "day": day, "text": text})
+    def add_worklog(self, cid, day, text, author=""):
+        return self._insert("worklog", ("customer_id", "day", "text", "author"),
+                            {"customer_id": cid, "day": day, "text": text, "author": author})
 
     def update_worklog(self, wid, data):
         self._update("worklog", ("day", "text"), wid, data)
@@ -456,6 +468,34 @@ class Store:
 
     def delete_viewer(self, vid):
         self._q("DELETE FROM viewers WHERE id=?", (vid,), commit=True)
+
+    # ---------- tài khoản kỹ thuật ----------
+    def techs(self):
+        return [dict(r) for r in self._q("SELECT id, username, name, phone, enabled, created, last_login FROM techs "
+                                         "ORDER BY username COLLATE NOCASE").fetchall()]
+
+    def tech(self, tid=None, username=None):
+        if username is not None:
+            r = self._q("SELECT * FROM techs WHERE username=?", (username,)).fetchone()
+        else:
+            r = self._q("SELECT * FROM techs WHERE id=?", (tid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_tech(self, username, pw_hash, name="", phone=""):
+        with self.lock:
+            cur = self.db.execute("INSERT INTO techs (username, pw_hash, name, phone, created) VALUES (?,?,?,?,?)",
+                                  (username, pw_hash, name, phone, time.time()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def update_tech(self, tid, **kw):
+        cols = [k for k in kw if k in ("pw_hash", "enabled", "last_login", "name", "phone")]
+        if cols:
+            self._q(f"UPDATE techs SET {', '.join(c + '=?' for c in cols)} WHERE id=?",
+                    tuple(kw[c] for c in cols) + (tid,), commit=True)
+
+    def delete_tech(self, tid):
+        self._q("DELETE FROM techs WHERE id=?", (tid,), commit=True)
 
     # ---------- nhật ký ----------
     def add_event(self, rid, level, kind, message, ts=None, target_id=None, nas_id=None):

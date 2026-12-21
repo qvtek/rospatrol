@@ -27,6 +27,7 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 - [Cảnh báo](#cảnh-báo)
 - [Báo cáo tháng](#báo-cáo-tháng)
 - [Tài khoản xem cho khách](#tài-khoản-xem-cho-khách)
+- [Tài khoản kỹ thuật](#tài-khoản-kỹ-thuật)
 - [Biến môi trường](#biến-môi-trường)
 - [Cập nhật, sao lưu, bảo mật](#cập-nhật-sao-lưu-bảo-mật)
 
@@ -278,6 +279,20 @@ Khách đăng nhập chỉ thấy thiết bị của mình, lịch sử, nhật 
 **Cài lên điện thoại:** mở RosPatrol bằng Chrome trên Android → **Cài app** (hoặc menu ⋮ → **Thêm vào màn hình chính**). iPhone: Safari → Chia sẻ → **Thêm vào MH chính**. Cần mở qua HTTPS.
 
 <br clear="right">
+
+## Tài khoản kỹ thuật
+
+Cho kỹ thuật viên đi công trình, dùng trên web hoặc trong app TKP Tools (mục RosPatrol). Tab **Cài đặt** → **Tài khoản kỹ thuật** → nhập tên đăng nhập, tên, số điện thoại → **Tạo**. Mật khẩu để trống thì tự tạo, bấm **Chép** để gửi.
+
+| Việc | Admin | Kỹ thuật | Khách |
+|---|---|---|---|
+| Xem thiết bị, sự cố, biểu đồ | mọi khách | mọi khách | của mình |
+| Bật/tắt bảo trì, đọc lại thiết bị | có | có | không |
+| Ghi công việc đã thực hiện | có | có (sửa dòng mình ghi) | không |
+| Thêm, sửa, xoá router, khách, tài khoản | có | không | không |
+| Cài đặt thông báo, WireGuard, công ty | có | không | không |
+
+Nhật ký ghi tên kỹ thuật viên khi họ bật/tắt bảo trì. Khoá tài khoản thì phiên đăng nhập đang mở cũng hết hiệu lực ngay.
 
 ## Biến môi trường
 
