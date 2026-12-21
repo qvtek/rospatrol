@@ -494,6 +494,7 @@ code { font-family: var(--mono); font-size: 12px; background: var(--card-2); pad
 
 /* ---------- 0.3.3: tài khoản xem, banner KTV ---------- */
 body.viewer .admin-only { display: none !important; }
+body.tech .admin-only:not(.tech-ok) { display: none !important; }
 .tech-banner { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--rx); border-radius: 12px;
   padding: 12px 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
 .tb-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

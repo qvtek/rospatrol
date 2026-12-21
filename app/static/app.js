@@ -62,6 +62,7 @@ const custName = (id) => S.customers.find((c) => c.id === id)?.name;
 const isNas = (x) => x?._kind === "nas";          // NAS hoặc AP (thiết bị SNMP, chung API /api/nas)
 const isAp = (x) => isNas(x) && x.kind === "ap";
 const isViewer = () => S.info.role === "viewer";
+const isTech = () => S.info.role === "tech";
 const items = () => [...S.routers, ...S.nas];
 function fmtSize(b) {
   if (b == null) return "–";
@@ -435,8 +436,8 @@ function renderCustomers() {
         <button class="btn small" data-act="maint">${maint ? "Tắt bảo trì" : "Bảo trì 2 giờ"}</button>
         <button class="btn small" data-act="work">Công việc</button>
         <button class="btn small" data-act="report">Báo cáo tháng</button>
-        <button class="btn small" data-act="viewers">Tài khoản xem</button>
-        <button class="btn small ghost" data-act="edit">Sửa</button>
+        <button class="btn small admin-only" data-act="viewers">Tài khoản xem</button>
+        <button class="btn small ghost admin-only" data-act="edit">Sửa</button>
       </div>
     </article>`;
   }).join("");
@@ -714,7 +715,7 @@ async function refreshDrawer(full, chartsOnly) {
     r.host ? `${r.host}:${r.port} (${r.via === "push" ? "tự gửi" : r.use_ssl ? "API-SSL" : r.via === "wireguard" ? "API qua WireGuard" : "API"})` : "",
     d.identity ? "Identity: " + d.identity : "");
   $("#dMaint").textContent = inMaint(r) ? "Đang bảo trì ▾" : "Bảo trì ▾";
-  $("#dWg").classList.toggle("hidden", !["wireguard", "ssl", "push"].includes(r.conn_type) || isViewer());
+  $("#dWg").classList.toggle("hidden", !["wireguard", "ssl", "push"].includes(r.conn_type) || isViewer() || isTech());
   $("#dWg").textContent = { ssl: "Lệnh API-SSL", push: "Lệnh tự gửi", wireguard: "Lệnh WireGuard" }[r.conn_type] || "";
 
   const info = [
@@ -741,7 +742,7 @@ async function refreshDrawer(full, chartsOnly) {
       <div class="info-grid">${info.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
       ${r.notes ? `<div class="panel"><div class="muted small">Ghi chú</div><div class="notes">${esc(r.notes)}</div></div>` : ""}`;
   $("#dTargets").innerHTML = targetsHTML(r);
-  if (!isViewer()) {
+  if (!isViewer() && !isTech()) {
     $("#addTarget").onclick = () => openTargetForm();
     $$("#dTargets tr[data-tid]").forEach((tr) => tr.onclick = () => openTargetForm(r.targets.find((t) => t.id === +tr.dataset.tid)));
   }
@@ -1500,7 +1501,7 @@ async function loadWork() {
   const list = await api("GET", `/api/worklog?customer=${S.workCust.id}`);
   S.workList = list;
   $("#wkList").innerHTML = list.length ? list.map((w) => `<div class="v-row" data-id="${w.id}">
-      <div class="grow"><b>${fmtDay(w.day)}</b><div class="small wk-text">${esc(w.text)}</div></div>
+      <div class="grow"><b>${fmtDay(w.day)}</b>${w.author ? ` <span class="muted small">· ${esc(w.author)}</span>` : ""}<div class="small wk-text">${esc(w.text)}</div></div>
       <button class="btn small" data-wkact="edit">Sửa</button>
       <button class="btn small danger ghost" data-wkact="del">Xoá</button></div>`).join("")
     : `<p class="muted small">Chưa ghi việc nào cho khách này.</p>`;
@@ -1599,6 +1600,57 @@ $("#vList").onclick = async (e) => {
 };
 $$("[data-vclose]").forEach((b) => b.onclick = () => $("#viewModal").classList.add("hidden"));
 
+// ---------------- tài khoản kỹ thuật (admin quản lý ở tab Cài đặt) ----------------
+async function loadTechAccounts() {
+  let list = [];
+  try { list = await api("GET", "/api/techs"); } catch { return; }
+  $("#techList").innerHTML = list.length ? list.map((t) => `<div class="v-row" data-id="${t.id}">
+      <div class="grow"><b>${esc(t.username)}</b>${t.name ? ` · ${esc(t.name)}` : ""}${t.phone ? ` · ${esc(t.phone)}` : ""}${t.enabled ? "" : ` <span class="badge">Đã khoá</span>`}
+        <div class="muted small">${t.last_login ? "Vào lần cuối " + fmtAgo(t.last_login) : "Chưa đăng nhập lần nào"}</div></div>
+      <button class="btn small" data-tact="reset">Đặt lại mật khẩu</button>
+      <button class="btn small" data-tact="toggle">${t.enabled ? "Khoá" : "Mở khoá"}</button>
+      <button class="btn small danger ghost" data-tact="remove">Xoá</button></div>`).join("")
+    : `<p class="muted small">Chưa có tài khoản kỹ thuật nào.</p>`;
+}
+function showTechCreds(user, pw) {
+  $("#techCredsText").textContent = `RosPatrol: ${location.origin}\nTên đăng nhập: ${user}\nMật khẩu: ${pw}`;
+  $("#techCreds").classList.remove("hidden");
+}
+$("#techCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#techCredsText").textContent); toast("Đã chép"); }
+  catch { toast("Không chép được, bấm giữ để chép tay"); }
+};
+$("#techAdd").onclick = async () => {
+  const f = $("#techAccForm");
+  $("#techAccErr").textContent = "";
+  try {
+    const r = await api("POST", "/api/techs", {
+      username: f.username.value, name: f.elements.name.value, phone: f.phone.value, password: f.password.value });
+    showTechCreds(r.username, r.password);
+    f.reset();
+    loadTechAccounts();
+  } catch (err) { $("#techAccErr").textContent = err.message; }
+};
+$("#techList").onclick = async (e) => {
+  const b = e.target.closest("[data-tact]");
+  if (!b) return;
+  const row = b.closest(".v-row"), id = +row.dataset.id, name = row.querySelector("b").textContent;
+  try {
+    if (b.dataset.tact === "reset") {
+      if (!confirm(`Tạo mật khẩu mới cho ${name}? Mật khẩu cũ sẽ hết dùng được.`)) return;
+      const r = await api("PUT", `/api/techs/${id}`, { reset_password: true });
+      showTechCreds(r.username, r.password);
+    }
+    if (b.dataset.tact === "toggle") await api("PUT", `/api/techs/${id}`, { enabled: b.textContent !== "Khoá" });
+    if (b.dataset.tact === "remove") {
+      if (!confirm(`Xoá tài khoản ${name}?`)) return;
+      await api("DELETE", `/api/techs/${id}`);
+    }
+    loadTechAccounts();
+  } catch (err) { toast(err.message); }
+};
+
+
 // ---------- công ty trên báo cáo tháng ----------
 const CO_FIELDS = ["legal_name", "tax", "address", "phone", "email", "website"];
 let coLogo = null;  // null = không đổi; "" = xoá; "data:..." = logo mới
@@ -1694,7 +1746,7 @@ function setTab(t, fromBack) {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
   if (t === "events") loadEvents();
-  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); loadCompany(); }
+  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); loadCompany(); loadTechAccounts(); }
   if (t === "customers") renderCustomers();
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
@@ -1805,6 +1857,7 @@ async function start() {
   $("#demoTag").classList.toggle("hidden", !S.info.demo);
   $("#logoutBtn").classList.toggle("hidden", !S.info.auth);
   document.body.classList.toggle("viewer", isViewer());
+  document.body.classList.toggle("tech", isTech());
   renderTechBanner();
   await loadOverview();
   clearInterval(timer);

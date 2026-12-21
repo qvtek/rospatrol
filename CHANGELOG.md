@@ -1,5 +1,15 @@
 # Lịch sử phiên bản
 
+## 0.4.19 (21/12/2026)
+
+- **Tài khoản kỹ thuật.** Thêm loại tài khoản thứ ba cho kỹ thuật viên đi công trình, nằm giữa admin và tài khoản xem của khách. Tạo ở tab **Cài đặt** → **Tài khoản kỹ thuật** (tên đăng nhập, tên, số điện thoại, mật khẩu để trống thì tự tạo), có nút đặt lại mật khẩu, khoá, xoá. Kỹ thuật viên đăng nhập như khách, thấy được:
+  - Tổng quan, sự cố, chi tiết router/NAS/AP, biểu đồ của **mọi khách**, báo cáo tháng.
+  - Bật/tắt bảo trì cho khách, router, NAS; bấm đọc lại thiết bị. Nhật ký ghi rõ "(kỹ thuật Thanh)" để biết ai bật.
+  - Ghi **Công việc đã thực hiện**; mỗi dòng lưu tên người ghi, kỹ thuật viên chỉ sửa, xoá được dòng mình ghi.
+  - Không thêm, sửa, xoá được router, khách, tài khoản xem, WireGuard, cấu hình thông báo hay thông tin công ty. Không thấy nhóm Telegram của khách.
+- Đăng nhập trả thêm `role` (`admin`, `viewer`, `tech`) để app TKP Tools biết đang dùng loại tài khoản nào.
+- Tên đăng nhập không được trùng giữa tài khoản xem và tài khoản kỹ thuật.
+
 ## 0.4.18 (18/12/2026)
 
 Dọn lại trước khi chia sẻ repo cho người khác dùng.

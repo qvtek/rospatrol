@@ -32,7 +32,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.18"
+VERSION = "0.4.19"
 
 CFG = dict(os.environ)
 
@@ -295,6 +295,27 @@ def viewer_cookie(v):
     """Cookie tài khoản xem: đổi mật khẩu hoặc khoá tài khoản là cookie cũ hết hiệu lực."""
     sig = hmac.new(_session_secret(), f"viewer:{v['id']}:{v['pw_hash']}".encode(), hashlib.sha256).hexdigest()
     return f"v{v['id']}.{sig}"
+
+
+def tech_cookie(t):
+    """Cookie tài khoản kỹ thuật: đổi mật khẩu hoặc khoá tài khoản là cookie cũ hết hiệu lực."""
+    sig = hmac.new(_session_secret(), f"tech:{t['id']}:{t['pw_hash']}".encode(), hashlib.sha256).hexdigest()
+    return f"t{t['id']}.{sig}"
+
+
+def is_tech(who):
+    return isinstance(who, dict) and who.get("role") == "tech"
+
+
+# Tài khoản kỹ thuật (thợ đi công trình, app TKP Tools): xem mọi khách, bật/tắt bảo trì, đọc lại
+# thiết bị, ghi việc đã làm; không thêm/sửa/xoá khách, router, NAS, tài khoản hay cài đặt.
+TECH_GET = [re.compile(x) for x in (
+    r"^/api/overview$", r"^/api/events$", r"^/api/customers$", r"^/api/worklog$", r"^/api/daily$", r"^/api/daily_parts$",
+    r"^/api/routers/\d+(/history)?$", r"^/api/nas$", r"^/api/nas/\d+(/history)?$", r"^/api/targets/\d+/history$",
+)]
+TECH_POST = [re.compile(x) for x in (
+    r"^/api/(customers|routers|nas)/\d+/maintenance$", r"^/api/(routers|nas)/\d+/poll$", r"^/api/worklog$",
+)]
 
 
 def tech_info():
@@ -564,6 +585,12 @@ class Handler(BaseHTTPRequestHandler):
         """Trả về 'admin', dict tài khoản xem, hoặc None."""
         c = SimpleCookie(self.headers.get("Cookie", ""))
         val = c["rospatrol"].value if "rospatrol" in c else ""
+        m = re.match(r"^t(\d+)\.([0-9a-f]{64})$", val)
+        if m:
+            t = store.tech(int(m.group(1)))
+            if t and t["enabled"] and hmac.compare_digest(val, tech_cookie(t)):
+                return {**t, "role": "tech"}
+            return None
         m = re.match(r"^v(\d+)\.([0-9a-f]{64})$", val)
         if m:
             v = store.viewer(int(m.group(1)))
@@ -601,6 +628,7 @@ class Handler(BaseHTTPRequestHandler):
         self._route("DELETE")
 
     def _route(self, method):
+        self.actor = self.actor_user = ""  # kết nối giữ lâu có thể dùng lại handler cho người khác
         url = urlparse(self.path)
         p, q = url.path, parse_qs(url.query)
         try:
@@ -632,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
             who = self._authed()
             if not who:
                 return self._send(401, {"error": "cần đăng nhập"})
+            if is_tech(who):
+                return self.tech_api(who, method, p, q)
             if who != "admin":
                 return self.viewer_api(who, method, p, q)
             self._remember_origin()
@@ -664,7 +694,7 @@ class Handler(BaseHTTPRequestHandler):
         if not re.match(r"^\d{4}-\d{2}$", month):
             month = datetime.now(tz).strftime("%Y-%m")
         cid = int(g("customer") or 0)
-        if who != "admin":
+        if who != "admin" and not is_tech(who):
             cid = who["customer_id"]
         rep = report.build(store, partlog, cid, month, tz, POLL_INTERVAL, tech_info(), company_info())
         rep["viewer"] = who != "admin"
@@ -686,9 +716,13 @@ class Handler(BaseHTTPRequestHandler):
                 cookie = _token()
         else:
             v = store.viewer(username=user)
+            t = None if v else store.tech(username=user)
             if v and v["enabled"] and check_pw(pw, v["pw_hash"]):
                 cookie = viewer_cookie(v)
                 store.update_viewer(v["id"], last_login=time.time())
+            elif t and t["enabled"] and check_pw(pw, t["pw_hash"]):
+                cookie = tech_cookie(t)
+                store.update_tech(t["id"], last_login=time.time())
         if not cookie:
             fails += 1
             _login_fails[ip] = (fails, time.time() + 300 if fails >= 5 else 0)
@@ -696,7 +730,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "sai tên đăng nhập hoặc mật khẩu"})
         _login_fails.pop(ip, None)
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-        return self._send(200, {"ok": True}, headers={
+        role = "tech" if cookie.startswith("t") else "viewer" if cookie.startswith("v") else "admin"
+        return self._send(200, {"ok": True, "role": role}, headers={
             "Set-Cookie": f"rospatrol={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{secure}"})
 
     def _remember_origin(self):
@@ -715,6 +750,81 @@ class Handler(BaseHTTPRequestHandler):
         if url != public_url():
             _origin_cache["v"] = url
             store.set_meta("public_url", url)
+
+    # ---------- tài khoản kỹ thuật ----------
+    def tech_api(self, t, method, p, q):
+        self.actor = t.get("name") or t["username"]
+        self.actor_user = t["username"]
+        if p == "/api/info" and method == "GET":
+            return self._send(200, {
+                "app": APP_NAME, "version": VERSION, "demo": DEMO, "poll_interval": POLL_INTERVAL,
+                "cpu_alert": monitor.cpu_alert, "temp_alert": monitor.temp_alert, "auth": True,
+                "nas_temp_alert": monitor.nas_temp_alert, "disk_temp_alert": monitor.disk_temp_alert,
+                "vol_alert": monitor.vol_alert, "retention_days": RETENTION_DAYS, "now": time.time(),
+                "ap_util_alert": monitor.ap_util_alert, "ap_client_alert": monitor.ap_client_alert,
+                "down_after": monitor.down_after, "role": "tech", "username": t["username"],
+                "name": t.get("name") or "", "tech": tech_info()})
+        strip = lambda cs: [{k: c.get(k) for k in c if k != "tg_chat"} for c in cs]  # noqa: E731
+        if p == "/api/customers" and method == "GET":
+            return self._send(200, strip(store.customers()))
+        if p == "/api/overview" and method == "GET":
+            up = store.uptime_pct(24)
+            nup = store.nas_uptime_pct(24)
+            return self._send(200, {"routers": [public_router(r, uptime=up) for r in store.routers()],
+                                    "nas": [public_nas(n, uptime=nup) for n in store.nas_list()],
+                                    "customers": strip(store.customers()), "now": time.time()})
+        m = re.match(r"^/api/worklog/(\d+)$", p)
+        if m and method in ("PUT", "DELETE"):
+            w = store.worklog_item(int(m.group(1)))
+            if not w or (w.get("author") or "") != t["username"]:
+                return self._send(403, {"error": "chỉ sửa được việc mình đã ghi"})
+            return self.worklog_api(method, p, q)
+        rules = TECH_GET if method == "GET" else TECH_POST if method == "POST" else []
+        if not any(r.match(p) for r in rules):
+            return self._send(403, {"error": "tài khoản kỹ thuật không làm được việc này"})
+        return self.api(method, p, q)
+
+    def techs_api(self, method, p, q):
+        """Admin quản lý tài khoản kỹ thuật."""
+        if p == "/api/techs" and method == "GET":
+            return self._send(200, store.techs())
+        if p == "/api/techs" and method == "POST":
+            body = self._json()
+            user = str(body.get("username") or "").strip().lower()
+            if not re.match(r"^[a-z0-9._-]{3,32}$", user) or user == "admin":
+                raise ValueError("Tên đăng nhập 3–32 ký tự, chỉ chữ thường không dấu, số, dấu . _ -")
+            if store.tech(username=user) or store.viewer(username=user):
+                raise ValueError("Tên đăng nhập này đã có")
+            pw = str(body.get("password") or "") or gen_password()
+            if len(pw) < 8:
+                raise ValueError("Mật khẩu ít nhất 8 ký tự")
+            name = str(body.get("name") or "").strip()[:80]
+            phone = str(body.get("phone") or "").strip()[:40]
+            tid = store.add_tech(user, hash_pw(pw), name, phone)
+            return self._send(201, {"id": tid, "username": user, "name": name, "phone": phone, "enabled": 1, "password": pw})
+        m = re.match(r"^/api/techs/(\d+)$", p)
+        t = store.tech(int(m.group(1))) if m else None
+        if not t:
+            return self._send(404, {"error": "không có tài khoản này"})
+        if method == "PUT":
+            body = self._json()
+            out = {}
+            if body.get("reset_password"):
+                pw = str(body.get("password") or "") or gen_password()
+                if len(pw) < 8:
+                    raise ValueError("Mật khẩu ít nhất 8 ký tự")
+                store.update_tech(t["id"], pw_hash=hash_pw(pw))
+                out["password"] = pw
+            if "enabled" in body:
+                store.update_tech(t["id"], enabled=1 if _bool(body["enabled"]) else 0)
+            for k, n in (("name", 80), ("phone", 40)):
+                if k in body:
+                    store.update_tech(t["id"], **{k: str(body[k] or "").strip()[:n]})
+            return self._send(200, {**{k: t[k] for k in ("id", "username")}, **out})
+        if method == "DELETE":
+            store.delete_tech(t["id"])
+            return self._send(200, {"ok": True})
+        return self._send(404, {"error": "không tìm thấy"})
 
     # ---------- tài khoản chỉ xem (khách) ----------
     def viewer_api(self, v, method, p, q):
@@ -866,6 +976,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.nas_api(method, p, q)
         if p == "/api/viewers" or p.startswith("/api/viewers/"):
             return self.viewers_api(method, p, q)
+        if p == "/api/techs" or p.startswith("/api/techs/"):
+            return self.techs_api(method, p, q)
         if p == "/api/worklog" or p.startswith("/api/worklog/"):
             return self.worklog_api(method, p, q)
         if p == "/api/company":
@@ -1029,7 +1141,7 @@ class Handler(BaseHTTPRequestHandler):
             if not store.customer(cid):
                 raise ValueError("Khách hàng không tồn tại")
             d = clean(body)
-            wid = store.add_worklog(cid, d["day"], d["text"])
+            wid = store.add_worklog(cid, d["day"], d["text"], getattr(self, "actor_user", ""))
             return self._send(201, store.worklog_item(wid))
         m = re.match(r"^/api/worklog/(\d+)$", p)
         w = store.worklog_item(int(m.group(1))) if m else None
@@ -1055,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
             cid = int(body.get("customer_id") or 0)
             if not store.customer(cid):
                 raise ValueError("Khách hàng không tồn tại")
-            if store.viewer(username=user):
+            if store.viewer(username=user) or store.tech(username=user):
                 raise ValueError("Tên đăng nhập này đã có")
             pw = str(body.get("password") or "") or gen_password()
             if len(pw) < 6:
@@ -1155,9 +1267,9 @@ class Handler(BaseHTTPRequestHandler):
         for nid in ids:
             if minutes > 0:
                 hhmm = datetime.fromtimestamp(until, digest.tz).strftime("%H:%M %d/%m")
-                store.add_event(None, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.", nas_id=nid)
+                store.add_event(None, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.{self._by()}", nas_id=nid)
             else:
-                store.add_event(None, "info", "maint", "Tắt bảo trì.", nas_id=nid)
+                store.add_event(None, "info", "maint", f"Tắt bảo trì.{self._by()}", nas_id=nid)
         return until
 
     def test_nas(self, body):
@@ -1391,6 +1503,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return None
 
+    def _by(self):
+        """Ai bật/tắt bảo trì, ghi vào nhật ký khi là tài khoản kỹ thuật."""
+        a = getattr(self, "actor", "")
+        return f" (kỹ thuật {a})" if a else ""
+
     def _maint(self, router_ids, body):
         minutes = float(body.get("minutes") or 0)
         until = time.time() + minutes * 60 if minutes > 0 else 0
@@ -1399,9 +1516,9 @@ class Handler(BaseHTTPRequestHandler):
             r = store.router(rid)
             if minutes > 0:
                 hhmm = datetime.fromtimestamp(until, digest.tz).strftime("%H:%M %d/%m")
-                store.add_event(rid, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.")
+                store.add_event(rid, "info", "maint", f"Bật bảo trì đến {hhmm}, tạm không gửi cảnh báo.{self._by()}")
             else:
-                store.add_event(rid, "info", "maint", "Tắt bảo trì.")
+                store.add_event(rid, "info", "maint", f"Tắt bảo trì.{self._by()}")
             if r and r["enabled"] and minutes <= 0:
                 pool.submit(poll_one, r)
         return until

@@ -31,7 +31,7 @@
     <div class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round"><path d="M44.08 16.06A20 20 0 0 1 51.95 30.55"/><path d="M40.72 50A20 20 0 0 1 23.28 50"/><path d="M12.05 30.55A20 20 0 0 1 19.92 16.06"/></g><rect x="25" y="25" width="14" height="14" rx="4" fill="currentColor"/><circle cx="32" cy="12" r="7" style="fill:var(--brand)"/><circle cx="49.32" cy="42" r="6" fill="currentColor"/><circle cx="14.68" cy="42" r="6" fill="currentColor"/></svg><span class="app-name">RosPatrol</span></div>
     <nav class="tabs">
       <button data-tab="routers" class="on">Tổng quan</button>
-      <button data-tab="customers" class="admin-only">Khách hàng</button>
+      <button data-tab="customers" class="admin-only tech-ok">Khách hàng</button>
       <button data-tab="events">Nhật ký</button>
       <button data-tab="settings" class="admin-only">Cài đặt</button>
     </nav>
@@ -49,7 +49,7 @@
       <div class="summary" id="summary"></div>
       <div class="toolbar">
         <input id="search" type="search" placeholder="Tìm tên, địa điểm, IP…">
-        <select id="custFilter" class="select admin-only"><option value="">Tất cả khách</option></select>
+        <select id="custFilter" class="select admin-only tech-ok"><option value="">Tất cả khách</option></select>
         <div class="seg" id="filter">
           <button data-f="all" class="on">Tất cả</button>
           <button data-f="bad">Có vấn đề</button>
@@ -74,7 +74,7 @@
     <section id="tab-customers" class="hidden">
       <div class="toolbar">
         <h2 class="grow">Khách hàng</h2>
-        <button class="btn primary" id="addCustBtn">+ Thêm khách</button>
+        <button class="btn primary admin-only" id="addCustBtn">+ Thêm khách</button>
       </div>
       <div id="custList" class="cust-grid"></div>
       <div class="empty hidden" id="custEmpty">
@@ -87,7 +87,7 @@
     <section id="tab-events" class="hidden">
       <div class="panel">
         <div class="panel-head"><h2 class="grow">Nhật ký sự kiện</h2>
-          <select id="evCust" class="select admin-only"><option value="">Tất cả khách</option></select></div>
+          <select id="evCust" class="select admin-only tech-ok"><option value="">Tất cả khách</option></select></div>
         <div id="eventList" class="events"></div>
       </div>
     </section>
@@ -136,6 +136,25 @@
         <div class="muted small" style="margin:10px 0 6px">Khách sẽ thấy:</div>
         <div id="techPreview"></div>
         <div class="row gap wrap" style="margin-top:12px"><button class="btn primary" id="techSave">Lưu</button></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Tài khoản kỹ thuật</h2></div>
+        <p class="muted small">Cho thợ đăng nhập (web hoặc app TKP Tools): xem mọi khách, bật/tắt bảo trì, đọc lại thiết bị, ghi công việc đã làm.
+          Không thêm, sửa, xoá khách, router, NAS, tài khoản hay cài đặt. Bật/tắt bảo trì ghi tên thợ vào nhật ký.</p>
+        <div id="techList"></div>
+        <form id="techAccForm" class="form-grid" autocomplete="off" style="margin-top:12px">
+          <label>Tên đăng nhập<input name="username" placeholder="vd thanh.kt" autocapitalize="off"></label>
+          <label>Họ tên<input name="name" placeholder="vd Nguyễn Văn Thanh"></label>
+          <label>Số điện thoại<input name="phone" inputmode="tel"></label>
+          <label>Mật khẩu (để trống = tự tạo)<input name="password" type="text" autocomplete="new-password"></label>
+        </form>
+        <div class="row gap wrap" style="margin-top:12px"><button class="btn primary" id="techAdd">Thêm tài khoản</button>
+          <span class="small" id="techAccErr" style="color:var(--bad)"></span></div>
+        <div class="panel hidden" id="techCreds" style="margin-top:12px">
+          <pre class="code" id="techCredsText" style="white-space:pre-wrap"></pre>
+          <button class="btn small" id="techCopy">Chép</button>
+          <span class="muted small">Mật khẩu chỉ hiện một lần.</span>
+        </div>
       </div>
       <div class="panel">
         <div class="panel-head"><h2>Đường hầm WireGuard</h2></div>
@@ -198,12 +217,12 @@
         <div class="muted small" id="dSub"></div>
       </div>
       <div class="row gap wrap">
-        <div class="menu-wrap admin-only">
+        <div class="menu-wrap admin-only tech-ok">
           <button class="btn small" id="dMaint">Bảo trì ▾</button>
           <div class="menu hidden" id="maintMenu"></div>
         </div>
         <button class="btn small hidden" id="dWg">Lệnh WireGuard</button>
-        <button class="btn small admin-only" id="dPoll">Đọc lại</button>
+        <button class="btn small admin-only tech-ok" id="dPoll">Đọc lại</button>
         <button class="btn small admin-only" id="dEdit">Sửa</button>
         <button class="btn ghost small d-wide-btn" id="dWide" title="Xem toàn màn hình">⤢</button>
         <button class="btn ghost small" data-close>✕</button>
