@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import collector
+import evtrans
 import apcollector
 import nascollector
 import pushmode
@@ -32,7 +33,7 @@ from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.19"
+VERSION = "0.4.20"
 
 CFG = dict(os.environ)
 
@@ -852,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
                 "customers": [c for c in store.customers() if c["id"] == cid], "now": time.time()})
         if p == "/api/events":
             lim = min(int((q.get("limit") or [200])[0]), 1000)
-            return self._send(200, [viewer_event(e) for e in store.events(lim, customer_id=cid)])
+            return self._send(200, self._ev([viewer_event(e) for e in store.events(lim, customer_id=cid)]))
         hours = min(max(float((q.get("hours") or [24])[0]), 0.25), 24 * RETENTION_DAYS)
         m = re.match(r"^/api/(routers|nas)/(\d+)(/history)?$", p)
         if m:
@@ -864,10 +865,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, store.history(i, hours) if kind == "routers" else store.nas_history(i, hours))
             if kind == "routers":
                 out = viewer_strip(public_router(obj, uptime=store.uptime_pct(24), detail=True))
-                out["events"] = [viewer_event(e) for e in store.events(50, i)]
+                out["events"] = self._ev([viewer_event(e) for e in store.events(50, i)])
             else:
                 out = viewer_strip(public_nas(obj, uptime=store.nas_uptime_pct(24), detail=True))
-                out["events"] = [viewer_event(e) for e in store.events(50, nas_id=i)]
+                out["events"] = self._ev([viewer_event(e) for e in store.events(50, nas_id=i)])
             return self._send(200, out)
         m = re.match(r"^/api/targets/(\d+)/history$", p)
         if m:
@@ -899,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/events" and method == "GET":
             lim = min(int((q.get("limit") or [200])[0]), 1000)
             cid = int((q.get("customer") or [0])[0]) or None
-            return self._send(200, store.events(lim, customer_id=cid))
+            return self._send(200, self._ev(store.events(lim, customer_id=cid)))
 
         if p == "/api/test" and method == "POST":
             return self.test_connection(self._json())
@@ -1051,7 +1052,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "không có router này"})
             if sub is None and method == "GET":
                 out = public_router(r, uptime=store.uptime_pct(24), detail=True)
-                out["events"] = store.events(50, rid)
+                out["events"] = self._ev(store.events(50, rid))
                 return self._send(200, out)
             if sub is None and method == "PUT":
                 body = self._json()
@@ -1218,7 +1219,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "không có thiết bị này"})
         if sub is None and method == "GET":
             out = public_nas(n, uptime=store.nas_uptime_pct(24), detail=True)
-            out["events"] = store.events(50, nas_id=nid)
+            out["events"] = self._ev(store.events(50, nas_id=nid))
             return self._send(200, out)
         if sub is None and method == "PUT":
             body = self._json()
@@ -1502,6 +1503,11 @@ class Handler(BaseHTTPRequestHandler):
             return wireguard.next_free_ip(s, self._used_hosts())
         except ValueError:
             return None
+
+    def _ev(self, events):
+        """Nhật ký theo ngôn ngữ người gọi: app TKP Tools gửi ?lang=en khi chạy tiếng Anh."""
+        lang = (parse_qs(urlparse(self.path).query).get("lang") or [""])[0]
+        return evtrans.localize(events, lang)
 
     def _by(self):
         """Ai bật/tắt bảo trì, ghi vào nhật ký khi là tài khoản kỹ thuật."""
