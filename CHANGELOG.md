@@ -1,5 +1,9 @@
 # Lịch sử phiên bản
 
+## 0.4.20 (23/12/2026)
+
+- **Nhật ký sự kiện bằng tiếng Anh cho app TKP Tools.** Các API trả nhật ký (`/api/events`, chi tiết router/NAS/AP) nhận thêm `?lang=en`: câu nhật ký được dịch sang tiếng Anh lúc trả về, kể cả sự kiện cũ đã lưu. Không có `lang` thì vẫn tiếng Việt như cũ; web và Telegram không đổi. Bộ dịch nằm ở `app/evtrans.py`, có ca kiểm cho từng mẫu câu trong `tests/test_evtrans.py` (`python3 -m unittest discover -s tests`). Thêm câu sự kiện mới thì thêm mẫu dịch ở đó.
+
 ## 0.4.19 (21/12/2026)
 
 - **Tài khoản kỹ thuật.** Thêm loại tài khoản thứ ba cho kỹ thuật viên đi công trình, nằm giữa admin và tài khoản xem của khách. Tạo ở tab **Cài đặt** → **Tài khoản kỹ thuật** (tên đăng nhập, tên, số điện thoại, mật khẩu để trống thì tự tạo), có nút đặt lại mật khẩu, khoá, xoá. Kỹ thuật viên đăng nhập như khách, thấy được:
