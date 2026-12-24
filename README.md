@@ -54,6 +54,7 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 - **Gom tin khi cúp điện:** cả chỗ rớt cùng lúc thì nhận 1 tin, không phải chục tin.
 - Khởi động lại RosPatrol giữa chừng vẫn nhớ thiết bị nào đang rớt, nên tin có lại vẫn tới đủ.
 - **Bảo trì:** tạm tắt cảnh báo khi đang làm ở chỗ khách. Hết giờ mà vẫn rớt thì nhắn bù.
+- **Báo khi cấu hình router bị đổi:** thêm user, sửa firewall, NAT, scheduler, VPN, bật SOCKS… kèm tên người đổi và giờ đổi.
 - **Bản tin sáng** tóm tắt 24 giờ qua.
 
 **Báo cáo tháng**
@@ -61,6 +62,7 @@ Không cần Grafana hay Prometheus, không cài script hay agent lên router. A
 - Trang khổ A4 cho từng khách, bấm In → Lưu PDF. Đầu trang có logo, tên, MST, địa chỉ công ty.
 - Độ ổn định, sự cố, mức cao nhất (lúc nào, thiết bị nào), dung lượng Internet, giờ cao điểm, từng cổng, Wi-Fi, NAS.
 - **Đề xuất** tự soạn theo số liệu, sửa hoặc xoá từng dòng trước khi in.
+- **Quét bảo mật** router mỗi ngày (firewall hở, DNS mở ra Internet, còn bật telnet, user admin, UPnP…) và nhắc nâng RouterOS theo mốc tự đặt. Kết quả vào phần Đề xuất.
 - **Công việc đã thực hiện:** ghi việc đã làm ở khách trong tháng, báo cáo tự đưa vào.
 - Ngày 1 hằng tháng nhắn link báo cáo của từng khách về kênh Telegram/Gotify của quản trị.
 
@@ -238,6 +240,19 @@ Rớt gần như cùng lúc, có thể do cúp điện hoặc đứt đường m
 
 Chỉ có một tin thì gửi như bình thường, trễ khoảng một phút. CPU, nhiệt, ổ, nghẽn kênh vẫn gửi ngay. Nhật ký vẫn ghi từng dòng. Đặt `ALERT_GROUP_S=0` để tắt gom.
 
+**Mạng chỗ đặt RosPatrol mất.** Lúc đó mọi router, AP ở xa cùng không đọc được, nhưng chúng không rớt. Mỗi lần đọc lỗi, RosPatrol thử kết nối tới 1.1.1.1, 8.8.8.8, 9.9.9.9 (cổng 443). Không tới được cái nào thì bỏ qua lần đọc đó, không báo rớt, chỉ gửi một tin "RosPatrol mất Internet" và một tin khi có lại. Thiết bị trong LAN mà rớt đúng lúc đó thì có mạng lại mới báo. Máy không cho ra Internet thì tính năng này tự tắt. Đổi địa chỉ thử bằng `NETCHECK_HOSTS`, tắt bằng `NETCHECK_HOSTS=off`.
+
+**Đổi cấu hình.** 15 phút một lần RosPatrol so user, scheduler, script, rule firewall/NAT, dịch vụ quản trị, tài khoản VPN, WireGuard, SOCKS, UPnP, SNMP của từng router với lần trước. Mỗi ngày so thêm IP, route, DNS, interface, phiên bản. Có khác thì nhắn về kênh quản trị, kèm người đổi và giờ đổi lấy từ log của router:
+
+```
+🔧 Router kho đổi cấu hình (kythuat, 14:32 23/12)
+• thêm user hacker (nhóm full)
+• scheduler ddns: đổi nội dung
+• bật SOCKS
+```
+
+Đổi thứ tự rule hay mục dynamic thì không báo. Không đọc mật khẩu hay khoá; nội dung script chỉ lưu mã băm. Router đang bảo trì thì để dành, hết bảo trì gửi một tin tóm tắt.
+
 **Bảo trì.** Mở thiết bị → **Bảo trì**, chọn thời gian. Trong lúc bảo trì không gửi cảnh báo, báo cáo tháng ghi lần rớt đó là bảo trì, không tính là sự cố.
 
 ## Báo cáo tháng
@@ -261,6 +276,18 @@ Nội dung:
 - **Công việc đã thực hiện** và **Đề xuất** ở trang cuối, kèm ô ghi chú thêm.
 
 **Đề xuất** tự soạn theo luật trong app (router rớt nhiều, WAN chập chờn, kênh nghẽn lâu, ổ nóng, volume sắp đầy, firmware cũ…), xưng "bên em", gọi khách "anh". Mỗi dòng có **Giữ / Sửa / Xoá**. Dòng mới phát sinh tô vàng. Dòng xoá không in ra. Tháng không có gì đáng nói thì chỉ có một dòng hệ thống chạy ổn định.
+
+**Quét bảo mật.** Mỗi router được quét một lần mỗi ngày, bằng chính user chỉ đọc dùng để giám sát (quyền `api,read,test` là đủ). RosPatrol đọc firewall, dịch vụ quản trị, user, DNS, SNMP, Wi-Fi, chứng chỉ… rồi xét 23 luật. Lỗi tìm được thành dòng Đề xuất, lỗi nặng lên đầu:
+
+```
+Router moc-q9 chưa chặn truy cập từ Internet vào chính router trên đường pppoe-out2.
+Ai dò ra IP cũng thấy được các cổng quản trị như Winbox, SSH và thử mật khẩu được.
+Bên em sẽ thêm rule chặn, chỉ chừa máy quản trị.
+```
+
+Rule chặn theo cổng WAN (`in-interface=pppoe-out1`, `in-interface-list=WAN`) tính là đã chặn, router nhiều WAN thì từng đường phải được chặn. TCP và UDP xét riêng. Không đọc mật khẩu hay khoá nào. Router v6 thiếu mục nào thì luật đó bỏ qua.
+
+**Nhắc nâng RouterOS.** Tab **Cài đặt** → **Nhắc nâng RouterOS**, nhập bản tối thiểu cho dòng 6 và dòng 7. Router thấp hơn mốc của dòng mình thì có dòng đề xuất nâng và một mục trong bản tin sáng. Chỉ nhắc trong cùng dòng, không bao giờ nhắc từ 6 lên 7. Để trống thì không nhắc.
 
 **Công việc.** Tab **Khách hàng** → **Công việc** ở thẻ khách, ghi ngày và việc đã làm (thay switch, đổi kênh, nâng firmware…). Báo cáo tháng đó tự đưa vào mục Công việc đã thực hiện. Tháng không ghi gì thì mục này không hiện.
 
@@ -308,6 +335,7 @@ Nhật ký ghi tên kỹ thuật viên khi họ bật/tắt bảo trì. Khoá t�
 | `DISK_TEMP_ALERT` | 55 | ngưỡng nhiệt độ từng ổ °C |
 | `VOLUME_ALERT` | 90 | báo khi volume dùng quá bao nhiêu % |
 | `AP_UTIL_ALERT` | 80 | báo khi một radio bận quá bao nhiêu % |
+| `NETCHECK_HOSTS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | địa chỉ thử xem máy chạy RosPatrol còn Internet không; mất thì tạm không báo rớt thiết bị. `off` để tắt |
 | `AP_CLIENT_ALERT` | 60 | báo khi một AP quá bao nhiêu client; 0 = tắt |
 | `ALERT_GROUP_S` | 60 | giây gom tin rớt/có lại của cùng khách; 0 = tắt |
 | `RETENTION_DAYS` | 14 | số ngày giữ lịch sử chi tiết |
@@ -386,6 +414,9 @@ RosPatrol is a self-hosted web app for installers who look after the networks of
 - Wi-Fi: Aruba Instant clusters in full (per-AP radios, channel utilisation and busy time, SSIDs, clients); Ruijie and other vendors via standard MIBs, with an SNMP dump button to add new vendors.
 - Alerts to Telegram and/or Gotify: down/up with outage length, reboot, high CPU/temperature, WAN down, device unreachable, outdated firmware, failing disk, degraded RAID, volume almost full, AP down in a cluster, busy channel. Alerts from one customer within a minute are grouped into one message (power cuts), alert state survives restarts, maintenance windows, daily digest.
 - Monthly report: printable A4 page with company letterhead, uptime, incidents, peaks with time and device, traffic, ports, Wi-Fi, NAS, a log of work done and auto-written recommendations you can keep, edit or delete. A link to each customer's report is sent on the 1st of the month.
+- Monitoring host offline: when the RosPatrol host itself loses Internet, remote devices are not reported as down; one notice is sent instead (`NETCHECK_HOSTS`).
+- Configuration change alerts: snapshot every 15 minutes of users, scheduler, scripts, firewall/NAT, services, VPN accounts, WireGuard peers, SOCKS/UPnP/SNMP (daily for addresses, routes, DNS, interfaces, packages), compared with the previous one; who and when taken from the router log. No secrets are read.
+- Daily read-only security scan of each router (firewall gaps per WAN line, open DNS resolver, plaintext services, default admin, UPnP, SOCKS, PPTP, SNMP, Wi-Fi, certificates), works on RouterOS v6 and v7; findings go into the report's recommendations. Reminder to upgrade RouterOS within the same major version, against minimums you set.
 - Read-only customer accounts, PWA, Homepage widget.
 
 Single container, Python standard library only, SQLite storage, amd64/arm64/armv7. The UI and the report are in Vietnamese.

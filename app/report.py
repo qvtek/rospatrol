@@ -7,6 +7,7 @@
 """
 import html
 import math
+import re
 import json
 import time
 from datetime import date, datetime, timedelta
@@ -82,9 +83,13 @@ def fmt_dur(sec):
 def fmt_pct(v, nd=2):
     if v is None:
         return "–"
-    s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
+    s = f"{v:.{nd}f}"
+    if "." in s:  # chỉ bỏ số 0 sau dấu phẩy, không thì 90 thành "9"
+        s = s.rstrip("0").rstrip(".")
     return s.replace(".", ",") + "%"
 
+
+MIN_PREV_DAYS = 20   # tháng trước có số liệu ít hơn chừng này ngày thì không so dung lượng, client (vd. tháng đầu cài)
 
 BUSY_SINCE = "2026-12-03"   # ngày bắt đầu đếm thời gian nghẽn (busy_s) trong radio: — bản 0.4.11
 
@@ -320,11 +325,20 @@ def legend(items):
 C_RX, C_TX, C_CPU, C_CL = "#2f7de1", "#d0741c", "#6a4ce2", "#2f7de1"
 
 
-FMT = {"dur": lambda v: fmt_dur(v), "up": lambda v: fmt_up(v), "pct": lambda v, nd=2: fmt_pct(v, nd), "num": lambda v, nd=0: num(v, nd),
+FMT = {"is_port": lambda i: is_port(i), "dur": lambda v: fmt_dur(v), "up": lambda v: fmt_up(v), "pct": lambda v, nd=2: fmt_pct(v, nd), "num": lambda v, nd=0: num(v, nd),
        "when": lambda w, tz: fmt_when(w, tz), "bytes": lambda v: fmt_bytes(v)}
 
 
 # ---------- dựng báo cáo ----------
+def ros_min(store):
+    """Mốc RouterOS tối thiểu cho từng dòng anh Quyên nhập ở Cài đặt: {"6": "6.49.23", "7": "7.16"}."""
+    try:
+        v = json.loads(store.meta("ros_min") or "{}")
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
 def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     cust = store.customer(cid)
     if not cust:
@@ -355,13 +369,16 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
         for name, dp in parts_by(partlog.query(kind, did, p0, p1)).items():
             if name.startswith("if:"):
                 m = iface_month(dp)
+                if m["days"] < MIN_PREV_DAYS:
+                    continue
                 # tính theo trung bình mỗi ngày, để tháng đang chạy dở vẫn so được với tháng trước đủ ngày
                 out[name[3:]] = (m["rx_bytes"] + m["tx_bytes"]) / max(1, m["days"])
         return out
 
     rep = {"cust": cust, "month": month, "d0": d0, "d1": d1, "d1x": d1x, "days": days, "tech": tech, "tz": tz,
            "company": company or {},
-           "routers": [], "nas": [], "aps": [], "partial": d1x < d1, "generated": datetime.now(tz)}
+           "routers": [], "nas": [], "aps": [], "partial": d1x < d1, "generated": datetime.now(tz),
+           "ros_min": ros_min(store)}
 
     # ----- router -----
     for r in routers:
@@ -415,6 +432,7 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
             "ips": sorted({ip for _x, d in state for ip in d.get("public_ips", [])}),
             "reboots": sum(d.get("reboots", 0) for _x, d in state),
             "ifs": ifs, "wan_ifs": wan_ifs, "peak": peak_hours(prof), "prof": prof, "targets": targets, "pk": pk,
+            "secscan": store.secscan(r["id"], month),
         })
 
     # ----- NAS -----
@@ -480,14 +498,20 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
         pp = parts("nas", a["id"])
         state = pp.get("_state", [])
         last_state = state[-1][1] if state else {}
+        # số lần đọc được cụm mỗi ngày: số mẫu của aps_up (mỗi lần đọc được cụm ghi 1 mẫu)
+        reads = {day: (d.get("aps_up") or [0, 0])[1] for day, d in state}
         ap_list = []
         for name, dp in pp.items():
             if name.startswith("ap:"):
-                n_ = up = 0
+                # AP rớt thì biến mất khỏi bảng của cụm, không có dòng nào để đếm: lấy số lần đọc cụm làm mẫu số,
+                # tính từ ngày đầu tới ngày cuối AP còn có trong bảng
+                days_ap = {x for x, _d in dp}
+                n_ = sum(max(reads.get(day, 0), 0) for day in reads if dp[0][0] <= day <= dp[-1][0] and day not in days_ap)
+                up = 0
                 cl = cpu = None
                 rxb = txb = reb = 0
-                for _x, d in dp:
-                    n_ += d.get("n", 0)
+                for x, d in dp:
+                    n_ += max(d.get("n", 0), reads.get(x, 0))
                     up += d.get("up", 0)
                     cl = merge_stat(cl, d.get("clients"))
                     cpu = merge_stat(cpu, d.get("cpu"))
@@ -536,9 +560,13 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                     cl = merge_stat(cl, d.get("clients"))
                     c24 = merge_stat(c24, d.get("clients_2.4G"))
                     c5 = merge_stat(c5, d.get("clients_5G"))
+                # clients_2.4G/5G chỉ được ghi ở lần đọc có máy, nên phải chia cho số lần đọc của cả SSID,
+                # không thì trung bình theo băng tần cao hơn cả trung bình chung (vd. 1,9 so với 1,1)
+                n_cl = cl[1] if cl else 0
                 ssids.append({"name": name[5:], "cl_avg": avg_stat(cl), "cl_max": cl[2] if cl else None,
                               "pk": peak_of(dp, "clients"),
-                              "c24": avg_stat(c24), "c5": avg_stat(c5)})
+                              "c24": c24[0] / n_cl if c24 and n_cl else None,
+                              "c5": c5[0] / n_cl if c5 and n_cl else None})
         ssids.sort(key=lambda x: -(x["cl_avg"] or 0))
         bands = {}
         for name, dp in pp.items():
@@ -564,7 +592,7 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
         uniq = [d.get("unique_clients") for _x, d in state if d.get("unique_clients")]
         rep["aps"].append({
             "a": a, "s": summarize_daily(rows), "prev": summarize_daily(prev_rows),
-            "cl_prev": _avg(ex(prev_rows, "clients_avg")),
+            "cl_prev": _avg(ex(prev_rows, "clients_avg")) if len(prev_rows) >= MIN_PREV_DAYS else None,
             "rows": {x["day"]: x for x in rows}, "cl_avg": _avg(ex(rows, "clients_avg")),
             "cl_max": _max(ex(rows, "clients_max")), "util_max": _max(ex(rows, "util_max")),
             "aps": ap_list, "radios": radios, "ssids": ssids, "bands": bands, "prof": prof, "ifs": ifs[:10],
@@ -581,7 +609,12 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     rids = {r["id"]: r for r in routers}
     nids = {n["id"]: n for n in snmp}
     tnames = {t["id"]: t["name"] for r in routers for t in store.targets(r["id"])}
-    evs = [e for e in store.events(5000, since=t0) if e["ts"] < t1 and (e.get("router_id") in rids or e.get("nas_id") in nids)]
+    all_evs = [e for e in store.events(20000, since=t0 - 3600) if e["ts"] < t1]
+    mon = monitor_outages(store, all_evs)
+    evs = [e for e in all_evs if e["ts"] >= t0 and (e.get("router_id") in rids or e.get("nas_id") in nids)]
+    mac_label = {}
+    for d in rep["aps"]:
+        mac_label.update({x["mac"].lower(): x["label"] for x in d["aps"]})
     evs.sort(key=lambda x: x["ts"])
     inc = []
     raw = []
@@ -593,7 +626,10 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
         if e.get("target_id") in tnames:
             who += f" → {tnames[e['target_id']]}"
         msg = e["message"]
+        # nhật ký trước 0.4.8 ghi AP bằng MAC: đổi sang model · IP như bảng AP
+        msg = re.sub(r"\bAP ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", lambda m: "AP " + mac_label.get(m.group(1).lower(), m.group(1)), msg)
         maint = "(đang bảo trì" in msg
+        is_mon = e["level"] == "down" and not e.get("target_id") and any(a <= e["ts"] <= b for a, b in mon)
         msg = msg.replace(" (đang bảo trì, không gửi cảnh báo)", "")
         # thời gian mất: lấy từ dòng "có lại sau ..." kế tiếp của cùng thiết bị
         dur = ""
@@ -610,10 +646,11 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
                 dur = "chưa có lại"
                 dur_s = min(time.time(), t1) - e["ts"]
         inc.append({"ts": datetime.fromtimestamp(e["ts"], tz), "who": who, "msg": msg, "dur": dur, "maint": maint,
-                    "level": e["level"]})
+                    "level": e["level"], "mon": is_mon})
         raw.append({"ts": e["ts"], "dur_s": dur_s, "rid": e.get("router_id"), "nid": e.get("nas_id"),
-                    "tid": e.get("target_id"), "level": e["level"], "maint": maint, "who_dev": dev.get("name", "")})
-    rep["incidents"] = inc
+                    "tid": e.get("target_id"), "level": e["level"], "maint": maint, "who_dev": dev.get("name", ""),
+                    "mon": is_mon})
+    rep["incidents"] = _group_util(inc)
     rep["raw_incidents"] = raw
     rep["note"] = store.meta(f"report_note:{cid}:{month}") or ""
     rep["work"] = sorted(store.worklog(cid, f0, f1, limit=500), key=lambda w: (w["day"], w["id"]))
@@ -631,6 +668,59 @@ def build(store, partlog, cid, month, tz, poll_interval, tech, company=None):
     else:
         rep["sugg"] = [dict(x, st="new") for x in gen]
     return rep
+
+
+_UTIL_RE = re.compile(r"^AP (.+?) sóng (\S+) nghẽn: kênh (\S+) bận (\d+)%\.$")
+
+
+def _group_util(inc):
+    """Dòng "kênh nghẽn" lặp lại nhiều lần (khách đông máy có thể lấp gần hết 60 dòng) gom mỗi AP + băng tần một dòng,
+    đặt ở lần đầu, để sự cố thật không bị đẩy xuống "… và N sự việc khác"."""
+    groups, out = {}, []
+    for e in inc:
+        m = _UTIL_RE.match(e["msg"]) if e["level"] == "warn" else None
+        if not m:
+            out.append(e)
+            continue
+        key = (e["who"], m.group(1), m.group(2))
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"e": dict(e), "n": 0, "max": 0, "chs": [], "last": e["ts"], "ap": m.group(1),
+                               "band": m.group(2)}
+            out.append(g["e"])
+        g["n"] += 1
+        g["max"] = max(g["max"], int(m.group(4)))
+        g["last"] = e["ts"]
+        if m.group(3) not in g["chs"]:
+            g["chs"].append(m.group(3))
+    for g in groups.values():
+        if g["n"] > 1:
+            span = g["e"]["ts"].strftime("%d/%m") + ("–" + g["last"].strftime("%d/%m")
+                                                     if g["last"].date() != g["e"]["ts"].date() else "")
+            g["e"]["msg"] = (f"AP {g['ap']} sóng {g['band']} nghẽn {g['n']} lần ({span}), kênh {', '.join(g['chs'])}, "
+                             f"lúc báo cao nhất {g['max']}%.")
+    return out
+
+
+def monitor_outages(store, evs, window=180):
+    """Những lúc phía máy giám sát mất mạng: từ nửa số thiết bị trở lên (ít nhất 3, của mọi khách) cùng báo
+    mất kết nối trong vòng 3 phút. Lúc đó lỗi không nằm ở chỗ khách. Trả về [(từ, đến)]."""
+    total = sum(1 for r in store.routers() if r["enabled"]) + sum(1 for n in store.nas_list() if n["enabled"])
+    need = max(3, math.ceil(total * 0.5))
+    downs = sorted((e for e in evs if e["level"] == "down" and not e.get("target_id")
+                    and (e.get("router_id") or e.get("nas_id"))), key=lambda e: e["ts"])
+    out, i = [], 0
+    while i < len(downs):
+        j, devs = i, set()
+        while j < len(downs) and downs[j]["ts"] - downs[i]["ts"] <= window:
+            devs.add((downs[j].get("router_id"), downs[j].get("nas_id")))
+            j += 1
+        if len(devs) >= need:
+            out.append((downs[i]["ts"] - 60, downs[j - 1]["ts"] + 60))
+            i = j
+        else:
+            i += 1
+    return out
 
 
 def _avg(xs):
@@ -678,6 +768,8 @@ def arrow(cur, prev, better_up=True, fmt=None, unit=""):
     good = (diff > 0) == better_up
     sign = "▲" if diff > 0 else "▼"
     txt = fmt(abs(diff)) if fmt else num(abs(diff), 1)
+    if not re.search(r"[1-9]", txt):  # chênh lệch làm tròn ra 0 (vd. "0%") thì coi như bằng
+        return '<span class="cmp">= tháng trước</span>'
     return f'<span class="cmp {"good" if good else "bad"}">{sign} {txt}{unit} so với tháng trước</span>'
 
 
@@ -810,13 +902,16 @@ def render(rep):
     if not inc:
         h.append('<p class="muted">Không ghi nhận sự cố nào trong tháng.</p>')
     else:
+        if any(e.get("mon") for e in inc):
+            h.append('<p class="muted small">Dòng có nhãn "phía giám sát": lúc đó đường mạng phía bên em (máy giám sát) bị mất, '
+                     'nhiều khách cùng báo mất kết nối một lúc, không phải lỗi tại chỗ anh.</p>')
         if any(e["maint"] for e in inc):
             h.append('<p class="muted small">Dòng có nhãn "bảo trì" xảy ra trong giờ bảo trì đã báo trước.</p>')
         h.append('<table><thead><tr><th>Thời điểm</th><th>Thiết bị</th><th>Sự việc</th><th class="r">Thời gian mất</th>'
                  '</tr></thead><tbody>')
         for e in inc[:60]:
             h.append(f'<tr class="{"maint" if e["maint"] else ""}"><td class="nw">{e["ts"].strftime("%d/%m %H:%M")}</td>'
-                     f'<td>{esc(e["who"])}</td><td>{esc(e["msg"])}{" <span class=tag>bảo trì</span>" if e["maint"] else ""}'
+                     f'<td>{esc(e["who"])}</td><td>{esc(e["msg"])}{" <span class=tag>bảo trì</span>" if e["maint"] else ""}{" <span class=tag>phía giám sát</span>" if e.get("mon") else ""}'
                      f'</td><td class="r nw">{esc(e["dur"])}</td></tr>')
         h.append("</tbody></table>")
         if len(inc) > 60:
@@ -977,14 +1072,17 @@ def _router_html(rep, d):
         return "".join(out)
     rx = {k: v["rx_bytes"] for k, v in d["rows"].items()}
     tx = {k: v["tx_bytes"] for k, v in d["rows"].items()}
-    prev_total = (d["prev"]["rx_bytes"] + d["prev"]["tx_bytes"]) if d["prev"] else None
+    # so theo trung bình mỗi ngày, và chỉ khi tháng trước đủ ngày (tháng đầu cài, tháng đang chạy dở không so tổng được)
+    per = lambda x: (x["rx_bytes"] + x["tx_bytes"]) / max(1, x["days"])  # noqa: E731
+    pv = d["prev"] if d["prev"] and d["prev"]["days"] >= MIN_PREV_DAYS else None
+    cmp_line = f"Dung lượng mỗi ngày {arrow(per(s), per(pv), True, fmt_bytes)}" if pv else ""
     out.append(f"""<div class="tiles">
   <div class="tile"><span>Tải xuống</span><b>{fmt_bytes(s['rx_bytes'])}</b></div>
   <div class="tile"><span>Tải lên</span><b>{fmt_bytes(s['tx_bytes'])}</b></div>
   <div class="tile"><span>Tốc độ cao nhất</span><b>{fmt_bps(s['rx_max'])}</b></div>
   <div class="tile"><span>Giờ cao điểm</span><b>{hours_text(d['peak'])}</b></div>
 </div>
-<div class="cmpline">{arrow(s['rx_bytes'] + s['tx_bytes'], prev_total, True, fmt_bytes)}</div>
+<div class="cmpline">{cmp_line}</div>
 <div class="blk"><h3>Dung lượng Internet theo ngày</h3>{legend([('Tải xuống', C_RX), ('Tải lên', C_TX)])}
 {svg_bars(days, [('Tải xuống', C_RX, rx), ('Tải lên', C_TX, tx)])}</div>""")
     if d["prof"]:
@@ -1039,7 +1137,7 @@ def _router_html(rep, d):
                    '<th class="r">Rớt link</th></tr></thead><tbody>')
         cmp_col = any(i.get("has_prev") for i in ifs)
         for i in ifs:
-            out.append(f'<tr><td>{esc(i["name"])}</td><td class="muted">{esc(i.get("comment") or i.get("type") or "")}</td>'
+            out.append(f'<tr><td>{esc(i["name"])}</td><td class="muted">{esc(i.get("comment") or "")}</td>'
                        f'<td class="r">{fmt_up(i["up_pct"])}</td><td class="r">{fmt_bytes(i["rx_bytes"])}</td>'
                        f'<td class="r">{fmt_bytes(i["tx_bytes"])}</td>'
                        f'<td class="r">{fmt_bps(max(i["rx_max"] or 0, i["tx_max"] or 0))}</td>'
@@ -1160,8 +1258,9 @@ def _nas_html(rep, d):
     pv = d.get("prev")
     if pv:
         per = lambda x: (x["rx_bytes"] + x["tx_bytes"]) / max(1, x["days"])
-        out.append(f'<div class="cmpline">Online {arrow(s["uptime"], pv["uptime"], True, lambda v: fmt_up(v), "")} · '
-                   f'Dữ liệu qua mạng mỗi ngày {arrow(per(s), per(pv), True, fmt_bytes)}</div>')
+        out.append(f'<div class="cmpline">Online {arrow(s["uptime"], pv["uptime"], True, lambda v: fmt_up(v), "")}'
+                   + (f' · Dữ liệu qua mạng mỗi ngày {arrow(per(s), per(pv), True, fmt_bytes)}'
+                      if pv["days"] >= MIN_PREV_DAYS else '') + '</div>')
     if d["vols"]:
         vcmp = any(v.get("prev_grow") is not None for v in d["vols"])
         out.append('<h3>Dung lượng</h3><table><thead><tr><th>Volume</th><th class="r">Tổng</th><th class="r">Đã dùng</th>'

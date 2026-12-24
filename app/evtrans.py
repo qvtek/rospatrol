@@ -81,6 +81,13 @@ _RULES = [
     (r"^Tạo lại mã và lệnh tự gửi số liệu", "Regenerated push code and commands"),
     (r"^Bật bảo trì đến (.+?), tạm không gửi cảnh báo\.", r"Maintenance on until \1, alerts paused."),
     (r"^Tắt bảo trì\.", "Maintenance off."),
+    # ----- máy chạy RosPatrol mất / có lại Internet (0.5.0)
+    (r"^Máy chạy RosPatrol mất Internet: tạm không báo rớt thiết bị, chờ có mạng lại\.",
+     "RosPatrol host lost Internet: device-down alerts paused until it is back."),
+    (rf"^Máy chạy RosPatrol có Internet lại sau {_D}\.", r"RosPatrol host back online after \1."),
+    # ----- đổi cấu hình router (0.5.0): chỉ dịch đầu câu, danh sách thay đổi giữ nguyên
+    (r"^Đổi cấu hình( \(.+?\))? lúc bảo trì: ", r"Config changed\1 during maintenance: "),
+    (r"^Đổi cấu hình( \(.+?\))?: ", r"Config changed\1: "),
     (r" \(kỹ thuật ([^()]*)\)", r" (technician \1)"),
     (r" \(đang bảo trì, không gửi cảnh báo\)", " (under maintenance, no alert sent)"),
     # ----- câu "... sau <thời gian>." gắn vào câu hết sự cố

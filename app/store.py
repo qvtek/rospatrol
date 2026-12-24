@@ -1,4 +1,5 @@
 """Lưu trữ SQLite: khách hàng, router, thiết bị cần ping, mẫu số liệu, nhật ký."""
+import json
 import os
 import sqlite3
 import threading
@@ -84,6 +85,20 @@ CREATE TABLE IF NOT EXISTS worklog (
     created REAL
 );
 CREATE INDEX IF NOT EXISTS idx_worklog ON worklog(customer_id, day);
+CREATE TABLE IF NOT EXISTS cfgsnap (
+    router_id INTEGER PRIMARY KEY,
+    ts REAL,
+    ts_full REAL,
+    data TEXT,
+    pending TEXT
+);
+CREATE TABLE IF NOT EXISTS secscan (
+    router_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    ts REAL,
+    data TEXT,
+    PRIMARY KEY (router_id, month)
+);
 CREATE TABLE IF NOT EXISTS techs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -283,6 +298,8 @@ class Store:
             self.db.executemany("DELETE FROM target_samples WHERE target_id=?", [(t,) for t in tids])
             self.db.execute("DELETE FROM targets WHERE router_id=?", (rid,))
             self.db.execute("DELETE FROM routers WHERE id=?", (rid,))
+            self.db.execute("DELETE FROM secscan WHERE router_id=?", (rid,))
+            self.db.execute("DELETE FROM cfgsnap WHERE router_id=?", (rid,))
             self.db.execute("DELETE FROM samples WHERE router_id=?", (rid,))
             self.db.execute("DELETE FROM events WHERE router_id=?", (rid,))
             self.db.commit()
@@ -522,6 +539,42 @@ class Store:
         sql += " ORDER BY e.ts DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self._q(sql, args).fetchall()]
+
+    # ---------- quét bảo mật router (mỗi tháng giữ lần quét mới nhất) ----------
+    def save_secscan(self, rid, month, ts, data):
+        self._q("INSERT OR REPLACE INTO secscan (router_id, month, ts, data) VALUES (?,?,?,?)",
+                (rid, month, ts, json.dumps(data, ensure_ascii=False)), commit=True)
+
+    def secscan(self, rid, month=None):
+        """Lần quét mới nhất của tháng (month=None: mới nhất mọi tháng). Trả dict hoặc None."""
+        if month:
+            r = self._q("SELECT data FROM secscan WHERE router_id=? AND month=?", (rid, month)).fetchone()
+        else:
+            r = self._q("SELECT data FROM secscan WHERE router_id=? ORDER BY ts DESC LIMIT 1", (rid,)).fetchone()
+        return json.loads(r["data"]) if r else None
+
+    def secscan_last_ts(self):
+        """{router_id: lúc quét cuối}."""
+        return {r["router_id"]: r["ts"] for r in
+                self._q("SELECT router_id, MAX(ts) AS ts FROM secscan GROUP BY router_id").fetchall()}
+
+    # ---------- ảnh chụp cấu hình router (báo khi cấu hình bị đổi) ----------
+    def cfgsnap(self, rid):
+        r = self._q("SELECT * FROM cfgsnap WHERE router_id=?", (rid,)).fetchone()
+        if not r:
+            return None
+        return {"ts": r["ts"] or 0, "ts_full": r["ts_full"] or 0, "data": json.loads(r["data"] or "{}"),
+                "pending": json.loads(r["pending"] or "[]")}
+
+    def save_cfgsnap(self, rid, ts, ts_full, data, pending):
+        self._q("INSERT OR REPLACE INTO cfgsnap (router_id, ts, ts_full, data, pending) VALUES (?,?,?,?,?)",
+                (rid, ts, ts_full, json.dumps(data, ensure_ascii=False), json.dumps(pending, ensure_ascii=False)),
+                commit=True)
+
+    def cfgsnap_times(self):
+        """{router_id: (lúc so nhóm 1, lúc so đủ 2 nhóm)}."""
+        return {r["router_id"]: (r["ts"] or 0, r["ts_full"] or 0)
+                for r in self._q("SELECT router_id, ts, ts_full FROM cfgsnap").fetchall()}
 
     def meta(self, key, default=None):
         r = self._q("SELECT value FROM meta WHERE key=?", (key,)).fetchone()

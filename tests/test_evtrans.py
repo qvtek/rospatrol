@@ -90,6 +90,16 @@ class EvTransTest(unittest.TestCase):
                 self.assertEqual(en, to_en(vi))
                 self.assertIsNone(VI.search(to_en(vi)))
 
+    def test_netcheck(self):
+        self.assertEqual("RosPatrol host back online after 9 phút.".replace("9 phút", "9 min"),
+                         to_en("Máy chạy RosPatrol có Internet lại sau 9 phút.").replace("9 phút", "9 min"))
+        self.assertEqual("RosPatrol host lost Internet: device-down alerts paused until it is back.",
+                         to_en("Máy chạy RosPatrol mất Internet: tạm không báo rớt thiết bị, chờ có mạng lại."))
+
+    def test_config_prefix(self):
+        self.assertEqual("Config changed (kythuat, 14:45 23/12): thêm user x", to_en("Đổi cấu hình (kythuat, 14:45 23/12): thêm user x"))
+        self.assertEqual("Config changed during maintenance: xoá rule a", to_en("Đổi cấu hình lúc bảo trì: xoá rule a"))
+
     def test_unknown_kept(self):
         self.assertEqual("Một câu lạ", to_en("Một câu lạ"))
 

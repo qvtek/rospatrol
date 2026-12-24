@@ -1,5 +1,44 @@
 # Lịch sử phiên bản
 
+## 0.5.0 (24/12/2026)
+
+- **Quét bảo mật router.** Mỗi ngày RosPatrol đọc cấu hình từng router một lần, vẫn bằng user chỉ đọc, không sửa gì, rồi xét theo 23 luật. Lỗi tìm được vào mục Đề xuất của báo cáo tháng, lỗi nặng xếp lên đầu. Dashboard không thêm gì.
+  - Nặng: firewall không chặn Internet vào router, DNS trả lời cho cả Internet, Wi-Fi không mật khẩu, SNMP có quyền ghi, bật SOCKS hoặc PPTP.
+  - Nên sửa: còn bật telnet, ftp, www; còn user `admin`; dịch vụ quản trị không giới hạn địa chỉ trong khi firewall cũng không chặn; firewall không chặn kết nối lạ từ Internet vào LAN; UPnP, web proxy, SMB, RoMON, bandwidth-test đang bật; L2TP không có IPsec; MAC Telnet, MAC WinBox mở mọi cổng; SNMP còn community `public`; Wi-Fi còn WPA/TKIP hoặc bật WPS; chứng chỉ hết hạn hoặc còn dưới 30 ngày; cổng vừa nằm trong list WAN vừa trong LAN; có IPv6 ra Internet mà không chặn.
+  - Nhắc nhẹ, gom một dòng: không bỏ gói `invalid`, neighbor discovery chạy trên mọi cổng.
+  - Rule chặn theo đúng cổng WAN (`drop in-interface=pppoe-out1`) được tính là đã chặn. Router 2 WAN mà chỉ chặn một đường thì báo đúng đường còn hở, vd. "chưa chặn truy cập từ Internet vào chính router trên đường pppoe-out2".
+  - TCP và UDP xét riêng. Nhiều router chỉ có `drop protocol=tcp` từ WAN: Winbox, SSH đã kín nhưng UDP vẫn hở, DNS bị mượn được. Báo cáo ghi đúng chỗ hở đó. Rule drop kèm điều kiện như `connection-limit`, `tcp-flags` không tính là chặn hết.
+  - Router đang được RosPatrol đọc qua cổng `api` thường thì không đề xuất tắt `api`.
+  - Chạy cả RouterOS v6 và v7. Mục nào router không có (gỡ gói Wi-Fi, không có IPv6…) thì bỏ qua luật đó, không báo sai. Không đọc mật khẩu, khoá hay mật khẩu Wi-Fi.
+  - Lỗi lúc quét chỉ ghi log `[secscan]`, không ảnh hưởng cảnh báo. Router đang được đọc số liệu thì để lượt sau, nên mỗi router vẫn chỉ có một lần đọc chạy cùng lúc.
+  - Ý luật lấy từ [MikroDash](https://github.com/SecOps-7/MikroDash) (MIT), viết lại bằng Python và sửa chỗ hay báo oan.
+- **Mạng chỗ đặt RosPatrol mất thì không báo rớt cả loạt khách.** Trước đây nhà đặt RosPatrol mất Internet vài phút là mọi router, AP ở xa cùng báo rớt rồi lại báo có lại, Nhật ký và báo cáo tháng tính luôn cho khách (sáng 05/12, 7 router ở 7 chỗ khác nhau cùng "rớt" trong 16 giây). Giờ lần đọc nào lỗi thì RosPatrol thử mở kết nối tới 1.1.1.1, 8.8.8.8, 9.9.9.9 (cổng 443). Không tới được cái nào thì coi là mạng phía mình mất: bỏ qua lần đọc đó, không báo rớt, không ghi là mất kết nối. Chỉ gửi 1 tin "RosPatrol mất Internet", có mạng lại thì 1 tin "có Internet lại sau 9 phút", rồi đọc tiếp như thường. Thiết bị trong LAN mà rớt đúng lúc đó thì có mạng lại mới báo. Máy cố tình không cho ra Internet thì tính năng này tự không bật. Đổi địa chỉ thử bằng `NETCHECK_HOSTS`, tắt bằng `NETCHECK_HOSTS=off`.
+- **Báo cáo tháng sửa lại sau khi rà trên số liệu thật tháng 12:**
+  - Số % tròn chục bị mất số 0: 90% hiện thành 9%, 100% thành 1%, 0% chỉ còn "%". Kênh Wi-Fi nghẽn nhất ghi 9% thay vì 90%, đề xuất ghi "7% máy bắt sóng 2.4G" thay vì 70%.
+  - Online từng AP trong cụm Aruba: AP rớt thì biến mất khỏi bảng của cụm nên lúc rớt không được đếm. Một AP tắt mỗi đêm từ 19 giờ tới 8 giờ sáng vẫn ghi online 97,7%, giờ ra đúng khoảng 36%. AP online dưới 80% thì Đề xuất hỏi khách có hẹn giờ tắt AP không trước khi đi kiểm tra.
+  - So với tháng trước (dung lượng, client, từng cổng) chỉ hiện khi tháng trước có từ 20 ngày số liệu, tính theo trung bình mỗi ngày. Tháng đầu cài thì không so, khỏi ra "▲ 2140%". Chênh lệch làm tròn ra 0 thì ghi "= tháng trước" thay vì "▼ 0%".
+  - Nửa số thiết bị trở lên (của mọi khách) cùng rớt trong 3 phút thì gắn nhãn "phía giám sát" ở mục Sự cố, Đề xuất không tính cho khách. Dùng cho các lần mất mạng trước bản này.
+  - Bảng SSID: cột "2.4G TB / 5G TB" chia đúng cho số lần đọc, trước ra cao hơn cả số trung bình chung.
+  - Đề xuất: lần rớt lâu nhất khớp với bảng Độ ổn định; "rớt link" chỉ xét cổng vật lý (trước có đề xuất bấm lại đầu dây cho `pppoe-out1`).
+  - Mục Sự cố gom các dòng "kênh nghẽn" mỗi AP một dòng (vd. "AP 325 · 192.168.1.20 sóng 5G nghẽn 15 lần (01/12–22/12), kênh 140, lúc báo cao nhất 89%"). Trước đây một khách đông máy có thể lấp hết 60 dòng, sự cố thật bị đẩy xuống "… và 12 sự việc khác".
+  - Sự cố cũ ghi AP bằng MAC đổi sang model · IP. Cột Ghi chú của bảng cổng không hiện chữ "ether" khi cổng chưa có ghi chú.
+- **Báo khi cấu hình router bị đổi.** RosPatrol chụp lại cấu hình từng router rồi so với lần trước, có khác thì nhắn về kênh của quản trị (không gửi nhóm khách) và ghi Nhật ký:
+
+  ```
+  🔧 Router kho đổi cấu hình (kythuat, 14:32 23/12)
+  • thêm user hacker (nhóm full)
+  • scheduler ddns: đổi nội dung
+  • thêm rule firewall input drop in-interface=pppoe-out1 "chan WAN"
+  • bật SOCKS
+  ```
+
+  - 15 phút một lần so user, nhóm quyền, scheduler, script, rule firewall/NAT/raw, dịch vụ quản trị, tài khoản VPN/PPP, máy chủ VPN, WireGuard và peer, SOCKS, web proxy, UPnP, SNMP. Mỗi ngày so thêm IP, route, DNS, mạng DHCP, address-list, interface, tên router, phiên bản gói.
+  - Tên người đổi và giờ đổi lấy từ log của router. Log nằm trong RAM, router reboot là mất, lúc đó tin chỉ ghi danh sách thay đổi. So 15 phút một lần vì có router bật log nhiều, log chỉ giữ được khoảng nửa tiếng.
+  - Không báo khi chỉ đổi thứ tự rule, bộ đếm byte, hay các mục dynamic (DHCP lease, IP PPPoE, address-list do rule tự thêm). Không đọc mật khẩu, khoá, secret; nội dung script và scheduler chỉ lưu mã băm nên tin chỉ ghi "đổi nội dung".
+  - Router đang bảo trì thì chỉ ghi Nhật ký, hết bảo trì gửi một tin tóm tắt "đổi cấu hình trong lúc bảo trì", để biết kỹ thuật viên đã sửa gì.
+  - Lần chụp đầu tiên sau khi lên bản chỉ lưu, không báo.
+- **Nhắc nâng RouterOS trong cùng dòng.** Tab **Cài đặt** → **Nhắc nâng RouterOS**, nhập bản tối thiểu cho dòng 6 và dòng 7 (vd. `6.49.18`, `7.16`). Router chạy thấp hơn mốc của dòng mình thì có một dòng trong Đề xuất ("Router moc-q9 đang chạy RouterOS 7.13.5, thấp hơn bản 7.16 bên em đang dùng cho các router dòng 7.x…") và một mục trong bản tin sáng. Không bao giờ nhắc nâng từ 6 lên 7, vì đổi dòng phải xem cấu hình từng router. Ô nào để trống thì không nhắc dòng đó. Tài khoản kỹ thuật không sửa được mốc.
+
 ## 0.4.20 (23/12/2026)
 
 - **Nhật ký sự kiện bằng tiếng Anh cho app TKP Tools.** Các API trả nhật ký (`/api/events`, chi tiết router/NAS/AP) nhận thêm `?lang=en`: câu nhật ký được dịch sang tiếng Anh lúc trả về, kể cả sự kiện cũ đã lưu. Không có `lang` thì vẫn tiếng Việt như cũ; web và Telegram không đổi. Bộ dịch nằm ở `app/evtrans.py`, có ca kiểm cho từng mẫu câu trong `tests/test_evtrans.py` (`python3 -m unittest discover -s tests`). Thêm câu sự kiện mới thì thêm mẫu dịch ở đó.

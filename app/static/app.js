@@ -1420,7 +1420,7 @@ async function loadEvents() {
   const c = $("#evCust").value;
   const evs = await api("GET", `/api/events?limit=300${c ? "&customer=" + c : ""}`);
   $("#eventList").innerHTML = evs.length ? evs.map((e) => `<div class="ev">
-      <span class="t">${fmtTime(e.ts)}</span><span class="r">${esc(e.router_name || "(đã xoá)")}</span>
+      <span class="t">${fmtTime(e.ts)}</span><span class="r">${esc(e.kind === "self" ? "RosPatrol" : (e.router_name || "(đã xoá)"))}</span>
       <span class="msg"><i class="dot ${e.level}"></i>${esc(e.message)}</span></div>`).join("")
     : `<p class="muted">Chưa có sự kiện nào.</p>`;
 }
@@ -1719,6 +1719,17 @@ $("#techSave").onclick = async () => {
   try { await api("PUT", "/api/tech", o); toast("Đã lưu"); loadTech(); } catch (err) { toast(err.message); }
 };
 
+async function loadRosMin() {
+  const m = await api("GET", "/api/ros_min");
+  const f = $("#rosForm");
+  for (const k of ["6", "7"]) f.elements[k].value = m[k] || "";
+}
+$("#rosSave").onclick = async () => {
+  const f = $("#rosForm"), o = {};
+  for (const k of ["6", "7"]) o[k] = f.elements[k].value.trim();
+  try { await api("PUT", "/api/ros_min", o); toast("Đã lưu"); loadRosMin(); } catch (err) { toast(err.message); }
+};
+
 // ---------------- đăng nhập ----------------
 function showLogin() {
   $("#app").classList.add("hidden");
@@ -1746,7 +1757,7 @@ function setTab(t, fromBack) {
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   for (const n of ["routers", "customers", "events", "settings"]) $("#tab-" + n).classList.toggle("hidden", n !== t);
   if (t === "events") loadEvents();
-  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); loadCompany(); loadTechAccounts(); }
+  if (t === "settings") { renderSettings(); loadWgSettings(); loadSslSettings(); loadPushSettings(); loadTech(); loadCompany(); loadTechAccounts(); loadRosMin(); }
   if (t === "customers") renderCustomers();
 }
 $$(".tabs button").forEach((b) => b.onclick = () => setTab(b.dataset.tab));

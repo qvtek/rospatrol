@@ -124,6 +124,15 @@
           <button class="btn ghost" id="coLogoDel">Xoá logo</button></div>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>Nhắc nâng RouterOS</h2></div>
+        <p class="muted small">Router chạy bản thấp hơn mốc của dòng mình thì có đề xuất nâng trong báo cáo tháng và một dòng trong bản tin sáng. Chỉ nhắc nâng trong cùng dòng, không bao giờ nhắc 6 lên 7. Để trống thì không nhắc dòng đó.</p>
+        <form id="rosForm" class="form-grid" autocomplete="off">
+          <label>Mốc dòng 6<input name="6" placeholder="vd 6.49.18" inputmode="decimal"></label>
+          <label>Mốc dòng 7<input name="7" placeholder="vd 7.16" inputmode="decimal"></label>
+        </form>
+        <div class="row gap wrap" style="margin-top:12px"><button class="btn primary" id="rosSave">Lưu</button></div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>Thông tin KTV hiện cho khách</h2></div>
         <p class="muted small">Khách đăng nhập bằng tài khoản xem (tạo ở tab <b>Khách hàng → Tài khoản xem</b>) sẽ thấy khung này ở đầu trang, bấm gọi hoặc nhắn Zalo được ngay.</p>
         <form id="techForm" class="form-grid" autocomplete="off">

@@ -22,18 +22,21 @@ import nascollector
 import pushmode
 import sslsetup
 import wireguard
-from alerts import Monitor, Notifier
+from alerts import Monitor, Notifier, fmt_duration
 from digest import DigestScheduler, build_digest, local_tz
 import parts
 import report
 import rollup
+import configwatch
+import netcheck
+import secscan
 from routeros import RouterOS, RouterOSError
 from secretbox import SecretBox
 from snmp import SNMPError
 from store import CUSTOMER_FIELDS, NAS_FIELDS, ROUTER_FIELDS, TARGET_FIELDS, Store
 
 APP_NAME = "RosPatrol"
-VERSION = "0.4.20"
+VERSION = "0.5.0"
 
 CFG = dict(os.environ)
 
@@ -92,8 +95,12 @@ if DEMO:
     POLL = demo.poll_router
     POLL_NAS = demo.poll_nas
     POLL_AP = demo.poll_ap
+    SCAN_READ = demo.secscan_inputs
+    CFG_READ = demo.config_rows
 else:
     POLL = collector.poll_router
+    SCAN_READ = None
+    CFG_READ = None
     POLL_NAS = nascollector.poll_nas
     POLL_AP = apcollector.poll_ap
 
@@ -131,10 +138,40 @@ def health():
     return True, info
 
 
+def _net_change(up, since):
+    """Máy chạy RosPatrol mất / có lại Internet: ghi Nhật ký và báo một tin (Gotify trong LAN vẫn nhận được)."""
+    if not up:
+        print("[netcheck] máy giám sát mất Internet: tạm không báo rớt thiết bị", flush=True)
+        store.add_event(None, "warn", "self", "Máy chạy RosPatrol mất Internet: tạm không báo rớt thiết bị, "
+                                              "chờ có mạng lại.", ts=since)
+        notifier.send("⚠️ RosPatrol mất Internet",
+                      "Mạng chỗ đặt RosPatrol đang mất, các điểm ở xa không đọc được. "
+                      "Tạm không báo rớt cho tới khi có mạng lại.", 4)
+    else:
+        dur = fmt_duration(time.time() - since)
+        print(f"[netcheck] có Internet lại sau {dur}", flush=True)
+        store.add_event(None, "up", "self", f"Máy chạy RosPatrol có Internet lại sau {dur}.")
+        notifier.send("✅ RosPatrol có Internet lại", f"Mạng chỗ đặt RosPatrol có lại sau {dur}. Đọc thiết bị như thường.", 4)
+
+
+# Demo không có thiết bị thật nên tắt; NETCHECK_HOSTS=off để tắt hẳn
+NET = netcheck.NetCheck(netcheck.parse_hosts("off" if DEMO else (env("NETCHECK_HOSTS") or CFG.get("NETCHECK_HOSTS")
+                                                                 or netcheck.DEFAULT_HOSTS)),
+                        on_change=_net_change)
+
+
+def _net_down(dev_name):
+    """Lần đọc vừa lỗi: nếu do mạng phía máy giám sát thì trả True để bỏ qua (không báo rớt, không ghi mẫu lỗi)."""
+    if NET.online():
+        return False
+    print(f"[netcheck] bỏ qua lần đọc lỗi của {dev_name}: máy giám sát đang mất Internet", flush=True)
+    return True
+
+
 def check_push(router):
     """Router tự gửi về: quá 2,5 chu kỳ không nhận được gói nào thì tính là một lần đọc lỗi."""
     last = _push_last.get(router["id"], _started)
-    if time.time() - last > POLL_INTERVAL * 2.5:
+    if time.time() - last > POLL_INTERVAL * 2.5 and not _net_down(router["name"]):
         res = {"ok": False, "ts": time.time(),
                "error": f"không nhận được số liệu router gửi về ({int(time.time() - last)} giây)"}
         store.add_sample(router["id"], res)
@@ -154,6 +191,8 @@ def poll_one(router):
         router = store.router(router["id"])  # lấy bản mới (có thể vừa bật bảo trì)
         if not router:
             return
+        if not res["ok"] and _net_down(router["name"]):
+            return
         store.add_sample(router["id"], res)
         monitor.process(router, res)
         _feed_parts(partlog.feed_router, router["id"], res)
@@ -166,6 +205,111 @@ def poll_one(router):
     finally:
         _beat["done"] = time.time()
         lock.release()
+
+
+SECSCAN_EVERY = 86400   # quét bảo mật + so cấu hình nhóm 2: mỗi ngày
+CFG_EVERY = 900         # so cấu hình nhóm 1 (user, scheduler, firewall, VPN…): 15 phút (log router có nơi chỉ giữ ~30 phút)
+_audit_check = {"t": 0}
+
+
+def audit_one(router):
+    """Kiểm tra 1 router: so cấu hình (nhóm 1 mỗi 15 phút, nhóm 2 mỗi ngày) và quét bảo mật (mỗi ngày), chung 1 kết nối.
+    Dùng chung khoá với vòng đọc: router đang được đọc thì chờ lần đọc đó xong (tối đa một chu kỳ). Trước đây bỏ luôn,
+    mà audit_tick chạy đúng lúc vòng đọc vừa giao việc nên router ping nhiều đích (đọc lâu) có khi 3 giờ chưa được so.
+    Lỗi chỉ ghi log, không đụng tới cảnh báo."""
+    lock = _poll_locks.setdefault(router["id"], threading.Lock())
+    if not lock.acquire(timeout=max(POLL_INTERVAL, 30)):
+        return
+    try:
+        now = time.time()
+        snap = store.cfgsnap(router["id"])
+        do_sec = now - store.secscan_last_ts().get(router["id"], 0) >= SECSCAN_EVERY
+        full = do_sec or not snap or now - snap["ts_full"] >= SECSCAN_EVERY
+        hint = router.get("wan_iface") or None
+        sec = logs = None
+        if CFG_READ:
+            cfg = configwatch.normalize(CFG_READ(router, 2 if full else 1))
+            if do_sec:
+                inp = SCAN_READ(router)
+                sec = {"ts": now, "findings": secscan.evaluate(inp, hint), "wans": secscan.wan_ifaces(inp, hint),
+                       "menus": len(inp)}
+            logs = []
+        else:
+            api = RouterOS(router["host"], router.get("port") or 8728,
+                           router.get("username") or DEFAULTS["user"], router.get("password") or DEFAULTS["password"],
+                           timeout=15, use_ssl=bool(router.get("use_ssl")))
+            try:
+                cfg = configwatch.read(api, 2 if full else 1)
+                if do_sec:
+                    sec = secscan.scan(api, hint)
+                if snap and configwatch.diff(snap["data"], cfg):
+                    logs = configwatch.read_log(api)  # chỉ đọc log khi có đổi, để biết ai đổi lúc nào
+            finally:
+                api.close()
+        if sec:
+            month = datetime.fromtimestamp(sec["ts"], digest.tz).strftime("%Y-%m")
+            store.save_secscan(router["id"], month, sec["ts"], sec)
+            print(f"[secscan] {router['name']}: {len(sec['findings'])} mục cần xem, đọc được {sec['menus']} bảng",
+                  flush=True)
+        _cfg_compare(router, snap, cfg, full, logs or [], now)
+    except Exception as e:  # noqa: BLE001
+        print(f"[audit] {router['name']}: {e!r}", flush=True)
+    finally:
+        lock.release()
+
+
+def _cfg_compare(router, snap, cfg, full, logs, now):
+    """So ảnh chụp, ghi Nhật ký, gửi tin kênh admin. Lần đầu chỉ lưu. Đang bảo trì thì để dành, hết bảo trì gửi 1 tin."""
+    name = router["name"]
+    if not snap:
+        store.save_cfgsnap(router["id"], now, now, cfg, [])
+        print(f"[config] {name}: lưu ảnh chụp cấu hình đầu tiên ({len(cfg)} bảng)", flush=True)
+        return
+    changes = configwatch.diff(snap["data"], cfg)
+    data = dict(snap["data"])
+    data.update(cfg)  # bảng lần này không đọc được thì giữ bản cũ, khỏi báo nhầm lần sau
+    pending = list(snap["pending"])
+    maint_until = router.get("maint_until") or 0
+    in_maint = maint_until > now
+    had_maint = maint_until > snap["ts"]  # có bảo trì trong khoảng từ lần so trước tới giờ
+    if changes:
+        lines = configwatch.summary(changes)
+        who = configwatch.who_text(configwatch.who_when(logs, snap["ts"], now), digest.tz)
+        store.add_event(router["id"], "info", "config",
+                        ("Đổi cấu hình" + (f" ({who})" if who else "") + (" lúc bảo trì" if in_maint else "")
+                         + ": " + "; ".join(lines))[:900])
+        print(f"[config] {name}: {len(changes)} thay đổi", flush=True)
+        pending += [ln + (f" ({who})" if who else "") for ln in lines] if (in_maint or had_maint) else []
+        if not (in_maint or had_maint):
+            notifier.send(f"🔧 {name} đổi cấu hình" + (f" ({who})" if who else ""),
+                          "\n".join("• " + ln for ln in lines), 5)
+    if pending and not in_maint:
+        notifier.send(f"🔧 {name} đổi cấu hình trong lúc bảo trì", "\n".join("• " + ln for ln in pending[:15])
+                      + (f"\n• và {len(pending) - 15} thay đổi khác" if len(pending) > 15 else ""), 5)
+        pending = []
+    store.save_cfgsnap(router["id"], now, now if full else snap["ts_full"], data, pending)
+
+
+def audit_tick(now, routers):
+    """Gọi trong vòng đọc, 1 phút xét 1 lần, mỗi lần giao tối đa 2 router đến hạn (tự rải đều theo thời gian).
+    Router vừa hết bảo trì được kiểm tra ngay để gửi tin tóm tắt."""
+    if now - _audit_check["t"] < 60 or now - _started < 120:
+        return
+    _audit_check["t"] = now
+    times = store.cfgsnap_times()
+    due = []
+    for r in routers:
+        if r.get("conn_type") == "push":
+            continue
+        ts = times.get(r["id"], (0, 0))[0]
+        mu = r.get("maint_until") or 0
+        if ts < mu <= now:
+            due.append((-1, r))  # vừa hết bảo trì: ưu tiên
+        elif now - ts >= CFG_EVERY:
+            due.append((ts, r))
+    due.sort(key=lambda x: x[0])
+    for _ts, r in due[:2]:
+        pool.submit(audit_one, r)
 
 
 def _feed_parts(fn, dev, res):
@@ -188,6 +332,8 @@ def poll_nas_one(nas):
         nas = store.nas(nas["id"])
         if not nas:
             return
+        if not res.get("ok") and _net_down(nas["name"]):
+            return
         store.add_nas_sample(nas["id"], res)
         monitor.process_nas(nas, res)
         _feed_parts(partlog.feed_snmp, nas, res)
@@ -207,6 +353,10 @@ def poller():
         try:
             routers = store.routers(only_enabled=True)
             nas_list = store.nas_list(only_enabled=True)
+            if NET.enabled and (not NET.seen_ok or NET.down_since is not None):
+                # lúc mới chạy: thử 1 lần cho biết máy có ra Internet được không (không được thì không bật);
+                # đang mất mạng: mỗi vòng thử lại, để biết lúc có lại mà báo. Lúc bình thường chỉ thử khi có lần đọc lỗi.
+                NET.online()
             for r in routers:
                 if r.get("conn_type") == "push":
                     check_push(r)
@@ -222,6 +372,7 @@ def poller():
                 last_cleanup = start
             roller.tick(start)
             partlog.flush()
+            audit_tick(start, routers)
             monitor.save()
             _beat["loop"] = time.time()
         except Exception as e:  # noqa: BLE001
@@ -994,6 +1145,18 @@ class Handler(BaseHTTPRequestHandler):
                 if logo is not None:
                     store.set_meta("company_logo", logo)
             return self._send(200, company_info())
+        if p == "/api/ros_min":
+            if method == "PUT":
+                body, out = self._json(), {}
+                for br in ("6", "7"):
+                    v = str(body.get(br) or "").strip()
+                    if v and not re.fullmatch(br + r"\.\d{1,3}(\.\d{1,3})?", v):
+                        raise ValueError(f"mốc dòng {br} phải dạng {br}.xx hoặc {br}.xx.x, vd "
+                                         + ("6.49.23" if br == "6" else "7.16"))
+                    if v:
+                        out[br] = v
+                store.set_meta("ros_min", json.dumps(out))
+            return self._send(200, report.ros_min(store))
         if p == "/api/tech":
             if method == "PUT":
                 body = self._json()

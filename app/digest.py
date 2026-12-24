@@ -1,9 +1,11 @@
 """Bản tin tổng hợp gửi mỗi sáng."""
+import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 from alerts import fmt_duration
+import secscan
 
 try:
     from zoneinfo import ZoneInfo
@@ -25,11 +27,19 @@ def build_digest(store, monitor, poll_interval, tz):
     since = now - 86400
     routers = [r for r in store.routers() if r["enabled"]]
     customers = {c["id"]: c["name"] for c in store.customers()}
-    down_lines, target_lines = [], []
+    down_lines, target_lines, ros_lines = [], [], []
     online = 0
+    try:
+        mins = json.loads(store.meta("ros_min") or "{}")
+    except ValueError:
+        mins = {}
     for r in routers:
         st = monitor.get(r["id"])
         who = r["name"] + (f" · {customers[r['customer_id']]}" if r.get("customer_id") in customers else "")
+        ver = (st.get("data") or {}).get("version")
+        target = secscan.below_min(ver, mins) if mins else None
+        if target:
+            ros_lines.append(f"• {who}: RouterOS {str(ver).split()[0]}, mốc {target}")
         if st.get("status") == "online":
             online += 1
         elif st.get("status") == "down":
@@ -119,6 +129,8 @@ def build_digest(store, monitor, poll_interval, tz):
         lines += ["", "Đang có sự cố:", *down_lines]
     if target_lines:
         lines += ["", "Cần để ý:", *target_lines]
+    if ros_lines:
+        lines += ["", "Nên nâng RouterOS (cùng dòng):", *ros_lines]
     lines += ["", "24 giờ qua:"]
     lines += (hist_lines + nas_lines) or ["• Không có sự cố."]
     return f"📋 Bản tin sáng {day}", "\n".join(lines)

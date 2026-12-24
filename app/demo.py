@@ -302,3 +302,95 @@ def poll_ap(dev, timeout=2, now=None):
             "clients_list": cl, "clients_more": 0,
             "radios_count": {"2.4G": sum(1 for r in all_r if r["band"] == "2.4G"),
                              "5G": sum(1 for r in all_r if r["band"] == "5G"), "6G": 0}}
+
+
+# ---------- quét bảo mật (dữ liệu giả cho secscan) ----------
+
+def _fw(chain, action, **kw):
+    d = {"chain": chain, "action": action, "disabled": "false"}
+    d.update({k.replace("_", "-"): v for k, v in kw.items()})
+    return d
+
+
+def secscan_inputs(router):
+    """Cấu hình giả từng router demo, đủ kiểu: chuẩn defconf, 2 WAN hở 1 cổng, v6 cũ mở hết…"""
+    name = router["name"]
+    defconf_fw = [
+        _fw("input", "accept", connection_state="established,related,untracked"),
+        _fw("input", "drop", connection_state="invalid"),
+        _fw("input", "accept", protocol="icmp"),
+        _fw("input", "drop", in_interface_list="!LAN"),
+        _fw("forward", "accept", connection_state="established,related,untracked"),
+        _fw("forward", "drop", connection_state="invalid"),
+        _fw("forward", "drop", connection_state="new", connection_nat_state="!dstnat", in_interface_list="WAN"),
+    ]
+    inp = {
+        "/ip/service": [{"name": n, "port": p, "disabled": d} for n, p, d in
+                        [("telnet", "23", "true"), ("ftp", "21", "true"), ("www", "80", "true"), ("ssh", "22", "false"),
+                         ("winbox", "8291", "false"), ("api", "8728", "true"), ("api-ssl", "8729", "false")]],
+        "/ip/firewall/filter": defconf_fw,
+        "/ip/dns": [{"allow-remote-requests": "true"}],
+        "/ip/route": [{"dst-address": "0.0.0.0/0", "gateway": "pppoe-out1", "immediate-gw": "pppoe-out1",
+                       "active": "true"}],
+        "/interface/pppoe-client": [{"name": "pppoe-out1", "running": "true", "disabled": "false"}],
+        "/interface/list/member": [{"interface": "bridge", "list": "LAN"}, {"interface": "pppoe-out1", "list": "WAN"}],
+        "/user": [{"name": "quantri", "group": "full", "disabled": "false"}],
+        "/snmp": [{"enabled": "false"}],
+        "/ip/neighbor/discovery-settings": [{"discover-interface-list": "LAN"}],
+        "/tool/mac-server": [{"allowed-interface-list": "LAN"}],
+        "/tool/mac-server/mac-winbox": [{"allowed-interface-list": "LAN"}],
+        "/ip/upnp": [{"enabled": "false"}],
+        "/certificate": [{"name": "rospatrol-api", "invalid-after": "2035-12-01 10:00:00", "private-key": "true"}],
+    }
+    if name == "moc-q9":  # 2 WAN, rule drop chỉ gắn pppoe-out1, còn user admin, www bật
+        inp["/interface/pppoe-client"].append({"name": "pppoe-out2", "running": "true", "disabled": "false"})
+        inp["/ip/firewall/filter"] = [
+            _fw("input", "accept", connection_state="established,related"),
+            _fw("input", "accept", src_address_list="RosPatrol", protocol="tcp", dst_port="8729"),
+            _fw("input", "drop", in_interface="pppoe-out1"),
+            _fw("forward", "drop", connection_state="new", connection_nat_state="!dstnat", in_interface="pppoe-out1"),
+        ]
+        inp["/user"].append({"name": "admin", "group": "full", "disabled": "false"})
+        inp["/ip/service"][2]["disabled"] = "false"
+    elif name == "nha-ba-ngoai":  # RouterOS v6 cũ, không firewall, Wi-Fi WPA, UPnP, SNMP public
+        inp["/ip/firewall/filter"] = []
+        inp["/ip/service"] = [{"name": n, "port": p, "disabled": "false"} for n, p in
+                              [("telnet", "23"), ("ftp", "21"), ("www", "80"), ("ssh", "22"), ("winbox", "8291"),
+                               ("api", "8728"), ("api-ssl", "8729")]]
+        inp["/user"] = [{"name": "admin", "group": "full", "disabled": "false"}]
+        inp["/ip/upnp"] = [{"enabled": "true"}]
+        inp["/snmp"] = [{"enabled": "true"}]
+        inp["/snmp/community"] = [{"name": "public", "addresses": "0.0.0.0/0", "write-access": "false",
+                                   "disabled": "false"}]
+        inp["/interface/wireless"] = [{"name": "wlan1", "disabled": "false", "security-profile": "default"}]
+        inp["/interface/wireless/security-profiles"] = [
+            {"name": "default", "mode": "dynamic-keys", "authentication-types": "wpa-psk,wpa2-psk",
+             "unicast-ciphers": "tkip,aes-ccm"}]
+        inp["/tool/mac-server"] = [{"allowed-interface-list": "all"}]
+        inp["/ip/neighbor/discovery-settings"] = [{"discover-interface-list": "all"}]
+        inp.pop("/certificate")
+    elif name == "anphat-kho":  # chứng chỉ API-SSL sắp hết hạn, bật bandwidth-test
+        inp["/certificate"] = [{"name": "api-cert", "invalid-after": time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(time.time() + 12 * 86400)), "private-key": "true"}]
+        inp["/tool/bandwidth-server"] = [{"enabled": "true", "authenticate": "false"}]
+    return inp
+
+
+def config_rows(router, group=1):
+    """Cấu hình giả cho báo đổi cấu hình (configwatch). Lấy từ cấu hình quét bảo mật, thêm vài bảng."""
+    inp = secscan_inputs(router)
+    raw = {k: inp[k] for k in ("/ip/firewall/filter", "/ip/service", "/user", "/ip/upnp", "/snmp") if k in inp}
+    raw["/ip/firewall/nat"] = [_fw("srcnat", "masquerade", out_interface="pppoe-out1"),
+                               _fw("dstnat", "dst-nat", protocol="tcp", dst_port="8000", to_addresses="192.168.1.200",
+                                   to_ports="8000", in_interface="pppoe-out1")]
+    raw["/system/scheduler"] = [{"name": "ddns-update", "on-event": "/ip cloud force-update", "interval": "1h",
+                                 "disabled": "false"}]
+    raw["/user/group"] = [{"name": "full", "policy": "local,telnet,ssh,ftp,reboot,read,write,policy,test,winbox"},
+                          {"name": "rospatrol", "policy": "api,read,test"}]
+    if group >= 2:
+        raw["/ip/address"] = [{"address": "192.168.1.1/24", "interface": "bridge", "disabled": "false"}]
+        raw["/ip/dns"] = [{"servers": "8.8.8.8,1.1.1.1", "allow-remote-requests": "true"}]
+        raw["/system/identity"] = [{"name": router["name"]}]
+        raw["/interface"] = [{"name": n, "type": t, "disabled": "false"} for n, t in
+                             (("ether1", "ether"), ("bridge", "bridge"), ("pppoe-out1", "pppoe-out"))]
+    return raw
